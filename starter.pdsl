@@ -1,0 +1,200 @@
+# A made-up 1930s semi-detached house, used as the public example.
+dsl 0.2
+project "12 Example Close"
+address "Exampleton EX1 2AB"
+council bromley 2024-12-12
+front-faces south-east
+
+site {
+  house ?
+  side right {
+    party-wall
+    neighbour "14" {
+      rear-extension { depth 3000 }
+    }
+  }
+  side left {
+    boundary { front ?; rear ? }
+    neighbour "10" { roof hip; dormer no }
+  }
+}
+
+existing {
+  ground-level -150
+  main-roof ? { eaves ?; ridge ? }
+  footprint { width ?; depth ? }
+  garage left { width 2400; depth 5000 }
+  chimney right
+  storey ground {
+    floor 0
+    ceiling 2500
+    room hall {
+      width 1800
+      depth 3800
+      at front-left
+      door front { width 900; along 450; swing in; hinge left }
+      stair { width 900; rises front-to-rear; start 950 }
+    }
+    room living {
+      width 3860
+      depth 3800
+      at front-right
+      bay curved { width 2400; projection 600 }
+      window front {
+        width 2400
+        height 1500
+        sill 800
+        along 750
+        glazing clear
+        opening openable
+      }
+      door left { width 800; along 300; swing in; hinge front }
+    }
+    room kitchen {
+      width 5760
+      depth 3760
+      behind ground.living align right
+      door front { width 800; along 1000; swing in; hinge right }
+    }
+  }
+  storey first {
+    floor 2750
+    ceiling 2400
+    room bedroom-1 {
+      width 3600
+      depth 3900
+      at rear-right
+      door left { width 760; along 100; swing in; hinge front }
+    }
+    room bedroom-2 {
+      width 3600
+      depth 3660
+      at front-right
+      door left { width 760; along 2600; swing in; hinge rear }
+    }
+    room bedroom-3 {
+      width 1900
+      depth 2400
+      at front-left
+      door rear { width 760; along 1000; swing in; hinge right }
+    }
+    room bathroom {
+      width 2000
+      depth 2900
+      at rear-left
+      window left {
+        width 600
+        height 900
+        sill 1500
+        along 1200
+        glazing obscure
+        opening fixed-below 1700
+      }
+      fixture bath { width 1700; depth 700; against rear; along 0 }
+      door front { width 700; along 1200; swing in; hinge right }
+    }
+    room landing { width 2060; depth 2160; behind first.bedroom-3 align left }
+  }
+}
+
+scheme proposal based-on existing {
+  remove garage
+  side-extension left {
+    storeys 2
+    roof hip
+    floor ground {
+      setback 0
+      side-space { gap 1000 }
+    }
+    floor first {
+      setback ?
+      side-space { gap 1000 }
+    }
+  }
+  rear-extension {
+    width full
+    depth 3500
+    storeys 1
+    roof flat { eaves 3000; top 3000 assumed }
+  }
+  rooflights rear-extension { count 2 }
+  # The bathroom's flank window now faces the extension, so it goes (an extract fan replaces it).
+  storey first {
+    room bathroom { remove window left }
+    room bedroom-4 {
+      width 1130
+      depth 3600
+      at front-left in side-extension
+      window left {
+        width 600
+        height 1000
+        sill 1100
+        along 1500
+        glazing obscure
+        opening fixed-below 1700
+      }
+      door right { width 700; along 2550; swing in; hinge front }
+    }
+    room dressing {
+      width 1130
+      depth 3960
+      behind first.bedroom-4 align left
+      door front { width 700; along 200; swing in; hinge left }
+    }
+  }
+  storey ground {
+    room study {
+      width 1130
+      depth 4000
+      at front-left in side-extension
+      door right { width 800; along 2800; swing in; hinge rear }
+    }
+    room family {
+      width 7025
+      depth 3230
+      at rear-left in rear-extension
+      door front { width 1600; along 3000; swing in; hinge left }
+    }
+  }
+}
+
+revision after-pre-app based-on proposal {
+  side-extension {
+    change floor first { setback 300 }
+  }
+  storey first {
+    change room bedroom-4 { depth 3300; at front-left in side-extension }
+  }
+}
+
+alias first.bedroom-4 "Mia's room"
+
+numbers {
+  issued rooms 12 doors 11 windows 3
+  ground.hall R1
+  ground.living R2
+  ground.kitchen R3
+  first.bedroom-1 R4
+  first.bedroom-2 R5
+  first.bedroom-3 R6
+  first.bathroom R7
+  first.landing R8
+  ground.study R9
+  ground.family R10
+  first.bedroom-4 R11
+  first.dressing R12
+  ground.hall.front.door D1
+  ground.living.left.door D2
+  ground.kitchen.front.door D3
+  first.bedroom-1.left.door D4
+  first.bedroom-2.left.door D5
+  first.bedroom-3.rear.door D6
+  first.bathroom.front.door D7
+  ground.study.right.door D8
+  ground.family.front.door D9
+  first.bedroom-4.right.door D10
+  first.dressing.front.door D11
+  ground.living.front.window W1
+  first.bathroom.left.window W2
+  first.bedroom-4.left.window W3
+}

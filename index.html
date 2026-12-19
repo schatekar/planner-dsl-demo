@@ -1,0 +1,1615 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planning drawings: engine playground</title>
+<style>
+  @font-face { font-family:"Schibsted Grotesk"; src:url("./fonts/schibsted-grotesk.woff2") format("woff2"); font-weight:400 900; font-display:swap; }
+  :root {
+    --mat:#2e4a3f; --mat-line:#3d5c4f; --mat-ink:#dfe8e2; --mat-dim:#9db3a8;
+    --paper:#fcfcfa; --ink:#23272b; --muted:#646b70; --line:#dcdfdc; --soft:#f1f2ef;
+    --tape:#f4c430; --tape-deep:#d9a90f; --red:#c8372d; --ok:#2f7a4c;
+    --amber:#e68c00; --ghost:#9a9a9a; --bad:var(--red); --accent:var(--ink);
+    --r:6px;
+  }
+  * { box-sizing:border-box; }
+  html { background:var(--mat); }
+  body { margin:0; min-height:100vh; font:400 16px/1.5 "Schibsted Grotesk", system-ui, sans-serif; color:var(--ink);
+    background:
+      linear-gradient(var(--mat-line) 1px, transparent 1px) 0 0 / 40px 40px,
+      linear-gradient(90deg, var(--mat-line) 1px, transparent 1px) 0 0 / 40px 40px,
+      var(--mat); }
+  :focus-visible { outline:3px solid var(--tape); outline-offset:2px; }
+  .pill, #sheetno, .num input, .measure input, .measure .now, .group .n { font-variant-numeric:tabular-nums; }
+  button { font:inherit; color:inherit; }
+
+  /* Header: sits on the mat, no bar. */
+  header { display:flex; align-items:baseline; gap:18px; padding:22px 28px 10px; color:var(--mat-ink); flex-wrap:wrap; }
+  header h1 { font-size:22px; margin:0; font-weight:800; letter-spacing:-.02em; color:#fff; }
+  header .sub { color:var(--mat-dim); font-size:13px; }
+  .pill { margin-left:auto; padding:5px 12px; border-radius:999px; font-size:13px; font-weight:600; background:rgba(255,255,255,.08); color:var(--mat-ink); border:1px solid var(--mat-line); white-space:nowrap; }
+  .pill.ready { background:var(--tape); color:var(--ink); border-color:var(--tape); }
+
+  main { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(360px,1fr); gap:28px; padding:12px 28px 28px; align-items:start; }
+  .card { min-width:0; }
+
+  /* Left: the drawing board. The sheet is paper laid on the mat. */
+  main > .card:first-child { position:sticky; top:12px; }
+  .tabs { display:flex; gap:4px; margin-bottom:12px; align-items:center; flex-wrap:wrap; }
+  .tabs .spacer { flex:1; }
+  #stagetabs button { border:0; background:transparent; color:var(--mat-dim); padding:6px 12px; border-radius:var(--r); cursor:pointer; font-size:14px; font-weight:600; }
+  #stagetabs button:hover { color:#fff; }
+  #stagetabs button.on { background:var(--paper); color:var(--ink); }
+  #stagetabs #prev, #stagetabs #next { width:34px; height:34px; padding:0; border:1px solid var(--mat-line); color:var(--mat-ink); font-size:18px; }
+  #stagetabs #prev:hover, #stagetabs #next:hover { border-color:var(--mat-ink); }
+  #stagetabs .sub, #sheetno { color:var(--mat-ink); font-size:13px; padding:0 6px; }
+  #sheet { width:100%; aspect-ratio:420 / 297; overflow:hidden; background:#fff; display:flex; align-items:center; justify-content:center;
+    border-radius:2px; box-shadow:0 1px 0 rgba(0,0,0,.25), 0 18px 40px -18px rgba(0,0,0,.6); }
+  #sheet svg { width:100%; height:100%; display:block; }
+  #sheet[hidden], #view3d[hidden], #view3d [hidden], .bar3d [hidden] { display:none !important; }
+  /* The sheet, enlarged: pinch or scroll to zoom, drag to move. */
+  #big { position:fixed; inset:0; z-index:50; background:#fff; touch-action:none; overflow:hidden; }
+  #big[hidden] { display:none; }
+  #big > .fit { position:absolute; inset:0; transform-origin:0 0; }
+  #big svg, #big canvas, #big img { width:100%; height:100%; display:block; }
+  .traced { margin:8px 0 4px; border:1px solid var(--line); border-radius:var(--r); overflow:hidden; background:var(--soft); }
+  .traced svg { display:block; width:100%; height:auto; max-height:60vh; }
+  .traced .room { fill:rgba(244,196,48,.18); stroke:var(--tape-deep); stroke-width:4; }
+  .traced .room.guess { stroke-dasharray:14 8; }
+  .traced .mark { fill:none; stroke:var(--ok); stroke-width:3; }
+  .traced text { fill:var(--ink); paint-order:stroke; stroke:#fff; stroke-width:5px; text-anchor:middle; dominant-baseline:middle; font-weight:600; }
+  #big .close { position:absolute; top:10px; right:10px; z-index:1; font-size:15px; padding:10px 16px; }
+  #big .tip { position:absolute; left:10px; bottom:10px; background:rgba(255,255,255,.85); padding:4px 8px; border-radius:4px; font-size:13px; color:var(--muted); }
+  #enlarge { border:1px solid var(--mat-line); background:transparent; color:var(--mat-ink); border-radius:var(--r); padding:6px 10px; cursor:pointer; font-size:14px; font-weight:600; }
+  .walkpad { display:none; gap:6px; }
+  .walkpad button { width:44px; height:44px; font-size:18px; border:1px solid var(--line); border-radius:6px; background:#fff; touch-action:none; }
+  @media (pointer: coarse) { .walk .walkpad { display:inline-flex; } }
+  .stagelist { display:inline-flex; gap:4px; flex-wrap:wrap; }
+  ul.cmp { margin:6px 0 10px; padding-left:20px; line-height:1.45; }
+  table.cmp { border-collapse:collapse; margin:6px 0 10px; font-size:14px; }
+  table.cmp th, table.cmp td { text-align:left; padding:3px 12px 3px 0; border-bottom:1px solid var(--line, #ddd); }
+  #view3d { position:relative; width:100%; aspect-ratio:420 / 297; background:#dfe7ec; overflow:hidden; }
+  #canvas3d { position:absolute; inset:0; }
+  .bar3d { position:absolute; left:8px; right:8px; bottom:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; pointer-events:none; }
+  .bar3d > * { pointer-events:auto; }
+  .bar3d .sub { background:rgba(255,255,255,.8); padding:3px 8px; border-radius:4px; }
+  .seg { display:inline-flex; border:1px solid var(--line, #ccc); border-radius:6px; overflow:hidden; background:#fff; }
+  .seg button { border:0; border-radius:0; background:transparent; padding:4px 10px; cursor:pointer; font:inherit; }
+  .seg button.on { background:var(--ink, #222); color:#fff; }
+  #sheet .obj { fill:rgba(244,196,48,0); stroke:none; cursor:pointer; }
+  #sheet .obj:hover { fill:rgba(244,196,48,.35); }
+  #sheet .obj.locked { cursor:help; }
+  #sheet .obj.locked:hover { fill:rgba(120,120,120,.18); }
+  #sheet .obj.sel { fill:rgba(244,196,48,.45); stroke:var(--ink); stroke-width:.4; }
+  .empty { color:var(--muted); text-align:center; padding:24px; max-width:46ch; }
+  #sheet .pin { fill:rgba(244,196,48,0); stroke:none; cursor:pointer; }
+  /* Flags: the paper tinted by the worst, each flagged part shaded and marked. Never on the PDFs. */
+  #sheet.flag-amber, #sheet.flag-amber svg > rect:first-of-type { background:#fdf1d6; fill:#fdf1d6; }
+  #sheet.flag-red, #sheet.flag-red svg > rect:first-of-type { background:#fbe4e0; fill:#fbe4e0; }
+  #sheet .flagpart { cursor:pointer; stroke-width:.6; stroke-dasharray:2 1; }
+  #sheet .flagpart.red { fill:rgba(192,57,43,.16); stroke:#c0392b; }
+  #sheet .flagpart.amber { fill:rgba(214,158,20,.18); stroke:#b7860b; }
+  #sheet .flagpart:hover { fill-opacity:.5; }
+  #sheet .flagmark { cursor:pointer; }
+  #sheet .flagmark circle { stroke:#fff; stroke-width:.5; }
+  #sheet .flagmark.red circle { fill:var(--red); } #sheet .flagmark.amber circle { fill:var(--tape-deep); }
+  #sheet .flagmark text { fill:#fff; font:bold 4px sans-serif; pointer-events:none; }
+  #sheet .pin:hover { fill:rgba(244,196,48,.45); }
+  #pinbox { position:fixed; z-index:20; width:320px; max-width:calc(100vw - 24px); padding:14px 16px; border-radius:var(--r); background:#fff; box-shadow:0 6px 24px rgba(0,0,0,.25); font-size:14px; }
+  #pinbox .pq { margin-bottom:14px; }
+  #pinbox .pq + .pq { border-top:1px solid #eee; padding-top:12px; }
+  #pinbox .pt { font-weight:600; margin-bottom:4px; }
+  #pinbox .pw { color:var(--muted); margin-bottom:6px; }
+  #pinbox .ph { background:var(--paper); padding:6px 8px; border-radius:6px; margin-bottom:8px; }
+  #pinbox .pa { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  #pinbox .pa input { width:110px; }
+  #pinbox .x { float:right; border:none; background:none; font-size:18px; cursor:pointer; }
+  #tools { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:12px; padding:10px 12px; border-radius:var(--r); background:var(--paper); font-size:14px; }
+  #tools[hidden] { display:none; }
+  #tools .what { font-weight:700; margin-right:4px; }
+  #tools .act { display:inline-flex; align-items:center; gap:6px; background:var(--soft); border-radius:var(--r); padding:4px 8px; }
+  #tools .act button { border:1px solid var(--line); background:#fff; border-radius:4px; min-width:32px; height:32px; cursor:pointer; }
+  #tools .act button:hover { background:var(--tape); border-color:var(--tape-deep); }
+  #tools .why { color:var(--muted); }
+  #tools .err { color:var(--red); white-space:pre-line; flex-basis:100%; }
+  .legend { display:flex; gap:18px; font-size:13px; color:var(--mat-ink); margin-top:12px; flex-wrap:wrap; }
+  .sw { display:inline-block; width:22px; height:0; border-top:2px dashed; vertical-align:middle; margin-right:6px; }
+  #problems { color:#f3c9c4; flex-basis:100%; }
+  #problems:empty { display:none; }
+
+  /* Right: a plain sheet of paper for the conversation. */
+  #panel { background:var(--paper); border-radius:var(--r); padding:22px 26px 26px; box-shadow:0 18px 40px -22px rgba(0,0,0,.55); }
+  #paneltabs { gap:2px; border-bottom:1px solid var(--line); margin:-6px -4px 22px; }
+  #paneltabs button[data-panel] { border:0; background:none; padding:8px 10px 10px; cursor:pointer; font-size:14px; font-weight:600; color:var(--muted); border-bottom:3px solid transparent; margin-bottom:-1px; }
+  #paneltabs button[data-panel]:hover { color:var(--ink); }
+  #paneltabs button.on { color:var(--ink); border-bottom-color:var(--tape); }
+  .q-head { display:flex; justify-content:space-between; color:var(--muted); font-size:13px; font-weight:600; }
+  .q-title { font-size:28px; line-height:1.15; font-weight:800; letter-spacing:-.025em; margin:10px 0 8px; max-width:22ch; text-wrap:balance; }
+  h2.q-title { margin-top:0; }
+  .q-why { color:var(--muted); font-size:15px; margin-bottom:18px; max-width:52ch; }
+
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { border:1.5px solid var(--line); background:#fff; border-radius:var(--r); padding:13px 18px; cursor:pointer; font-weight:600; text-align:left; transition:border-color .12s, background .12s; }
+  .chip:first-letter { text-transform:uppercase; }
+  .chip:hover { border-color:var(--ink); }
+  .chip.on { border-color:var(--ink); background:var(--tape); }
+  .keybox { margin: 0 0 18px; }
+  .keybox .txt { flex: 1; min-width: 14em; }
+  .hint { border:1px solid var(--line); background:var(--soft); border-radius:999px; padding:4px 11px; font-size:13px; color:var(--ink); cursor:pointer; }
+  .hint:hover { background:var(--tape); border-color:var(--tape-deep); }
+  .sellers { margin:6px 0 10px 18px; padding:0; line-height:1.6; }
+
+  /* The number field reads like a tape: big figures, mm beside. */
+  .num { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .num button { width:48px; height:48px; border-radius:var(--r); border:1.5px solid var(--line); background:#fff; font-size:22px; cursor:pointer; }
+  .num button:hover { background:var(--tape); border-color:var(--tape-deep); }
+  .num input, .txt { font:inherit; font-size:24px; font-weight:700; padding:8px 12px; border:1.5px solid var(--line); border-radius:var(--r); width:170px; background:#fff; }
+  .num input:focus, .txt:focus, textarea.say:focus { outline:none; border-color:var(--ink); box-shadow:0 0 0 3px rgba(244,196,48,.6); }
+  .txt { width:100%; font-size:17px; font-weight:500; }
+  textarea.say { width:100%; min-height:200px; font:inherit; font-size:16px; line-height:1.55; padding:12px 14px; border:1.5px solid var(--line); border-radius:var(--r); resize:vertical; background:#fff; }
+  .unit { color:var(--muted); font-weight:600; }
+  .sure { display:inline-flex; border:1.5px solid var(--line); border-radius:var(--r); overflow:hidden; }
+  .sure button { border:0; background:#fff; padding:8px 12px; font-size:14px; cursor:pointer; width:auto; height:auto; border-radius:0; }
+  .sure button.on { background:var(--ink); color:#fff; }
+
+  .actions { display:flex; gap:10px; margin-top:22px; flex-wrap:wrap; align-items:center; }
+  .primary { background:var(--tape); color:var(--ink); border:1.5px solid var(--tape-deep); border-radius:var(--r); padding:12px 20px; font-weight:700; cursor:pointer; box-shadow:0 2px 0 var(--tape-deep); }
+  .primary:hover { background:#f7cf4d; }
+  .primary:active { transform:translateY(1px); box-shadow:0 1px 0 var(--tape-deep); }
+  .primary:disabled { opacity:.6; cursor:wait; }
+  .secondary { background:#fff; color:var(--ink); border:1.5px solid var(--line); border-radius:var(--r); padding:11px 16px; cursor:pointer; font-weight:600; }
+  .secondary:hover { border-color:var(--ink); }
+  .link { background:none; border:0; color:var(--ink); cursor:pointer; padding:0; text-decoration:underline; text-decoration-color:var(--tape-deep); text-decoration-thickness:2px; text-underline-offset:3px; font-weight:600; }
+  #restart { font-size:13px; color:var(--mat-ink); }
+  .tag { display:inline-block; font-size:12px; font-weight:700; padding:1px 8px; border-radius:4px; margin-left:6px; }
+  .tag.must { background:#fbe7e5; color:var(--red); } .tag.default { background:#fff3d1; color:#8a6100; } .tag.optional,.tag.derived { background:var(--soft); color:var(--muted); }
+  .err { color:var(--red); font-size:14px; margin-top:10px; white-space:pre-wrap; }
+  .err:empty { display:none; }
+  .pf-problem .q { color:var(--red); } .pf-ok .q, .pf-na .q { color:var(--muted); }
+
+  .list { font-size:14px; }
+  .list .row { padding:8px 0; display:flex; gap:10px; align-items:baseline; border-bottom:1px solid var(--soft); cursor:pointer; }
+  .list .row:hover { background:linear-gradient(90deg, rgba(244,196,48,.18), transparent 70%); }
+  .list .k { min-width:72px; font-weight:600; color:var(--muted); font-size:13px; }
+  .list .cur { font-weight:700; }
+  .group { margin:18px 0 4px; font-weight:700; font-size:15px; }
+  .group .n { color:var(--muted); font-weight:500; }
+  .measure .row { cursor:default; align-items:center; flex-wrap:wrap; }
+  .measure .q { flex:1 1 200px; }
+  .measure input { width:110px; font:inherit; font-weight:600; padding:6px 8px; border:1.5px solid var(--line); border-radius:4px; }
+  .measure .now { color:var(--amber); font-weight:700; }
+  .note { background:var(--soft); border-left:3px solid var(--tape); border-radius:0 var(--r) var(--r) 0; padding:10px 14px; font-size:14px; margin-top:14px; }
+  .note ul { margin:4px 0 0 18px; padding:0; }
+  .blocked { border:1.5px solid var(--red); border-radius:var(--r); padding:12px 14px; margin:0 0 22px; background:#fdf3f2; font-size:14px; }
+  .blocked ul { margin:6px 0 10px 18px; padding:0; color:var(--red); }
+  .blocked .chips { margin-top:8px; }
+  .blocked .chip { padding:9px 12px; font-size:14px; }
+  .blocked .chip .was { color:var(--muted); font-weight:500; margin-left:4px; }
+  .spin { display:inline-block; width:14px; height:14px; border:2px solid rgba(0,0,0,.2); border-top-color:var(--ink); border-radius:50%; animation:spin 1s linear infinite; vertical-align:middle; margin-right:8px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  details { margin-top:22px; border-top:1px solid var(--soft); padding-top:10px; }
+  details summary { cursor:pointer; color:var(--muted); font-size:13px; }
+  details textarea { width:100%; height:260px; margin-top:8px; font:12px/1.45 ui-monospace, monospace; border:1px solid var(--line); border-radius:4px; padding:8px; background:#fff; }
+  .done { text-align:center; padding:24px 10px; } .done h2 { margin:6px auto; }
+  .photo { display:flex; gap:10px; align-items:center; margin-top:12px; font-size:14px; color:var(--muted); }
+  .photo label { cursor:pointer; }
+  .photo img { max-height:60px; border-radius:4px; border:1px solid var(--line); }
+  .photo.over { outline:2px dashed var(--tape-deep); outline-offset:4px; border-radius:var(--r); }
+
+  .opts { display:grid; gap:10px; margin-bottom:8px; }
+  .opt { border:1.5px solid var(--line); border-radius:var(--r); padding:12px 14px; background:#fff; font-size:14px; }
+  .opt.chosen { border-color:var(--tape-deep); box-shadow:inset 5px 0 0 var(--tape); }
+  .opt-head { display:flex; gap:6px; align-items:baseline; flex-wrap:wrap; font-size:16px; }
+  .tag.pick { background:var(--tape); color:var(--ink); }
+  .opt ul { margin:4px 0 0 18px; padding:0; }
+  .opt .facts { margin:6px 0 0 18px; }
+  .opt .points { margin-top:8px; font-weight:600; }
+  .flagline { display:flex; align-items:center; gap:8px; margin-top:8px; }
+  .dot { width:12px; height:12px; border-radius:50%; flex:none; border:1px solid rgba(0,0,0,.25); }
+  .dot.green { background:var(--ok); } .dot.amber { background:var(--tape-deep); } .dot.red { background:var(--red); }
+  .flags { list-style:none; padding-left:0; margin:6px 0 0; }
+  .flags > li { display:flex; gap:8px; align-items:baseline; margin:4px 0; }
+  .flags > li .dot { position:relative; top:2px; }
+  .flags ul { margin:2px 0 0; padding-left:18px; }
+  .verdict { display:flex; gap:8px; align-items:flex-start; margin-top:8px; }
+  .verdict .dot { margin-top:6px; flex:none; }
+  .whyfold { margin-top:4px; } .whyfold summary, .ask summary { cursor:pointer; }
+  .ask { margin-top:4px; } .ask summary { font-weight:600; }
+  .answer { background:var(--soft); border-radius:6px; padding:8px 10px; margin-top:8px; }
+  .answer p { margin:0 0 6px; }
+  .opt details, .diffs details { margin-top:6px; border:0; padding:0; }
+  .opt details summary, .diffs details summary { color:var(--ink); font-size:14px; }
+  .opt details p { margin:6px 0; }
+  .opt-acts { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .opt-acts button { padding:7px 12px; }
+  .opt-change { margin-top:10px; border-top:1px solid var(--soft); padding-top:10px; }
+  .diffs { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px 10px; align-items:start; margin-top:14px; }
+  .diffs.one { grid-template-columns:minmax(0,1fr); }
+  .diffs h5 { grid-column:1 / -1; margin:10px 0 0; font-size:14px; }
+  .diffs .col { font-size:13px; }
+  .dpic { margin:0; }
+  .dpic figcaption { font-size:12px; color:var(--muted); margin-bottom:2px; }
+  .diffpic { display:block; width:100%; padding:0; border:1px solid var(--line); border-radius:4px; background:#fff; cursor:zoom-in; overflow:hidden; }
+  .diffpic svg { display:block; width:100%; height:auto; }
+
+  @media (max-width: 960px) {
+    main { grid-template-columns:1fr; gap:20px; padding:8px 14px 20px; }
+    main > .card:first-child { position:static; }
+    header { padding:16px 14px 6px; }
+    #panel { padding:18px 16px 20px; }
+    .q-title { font-size:24px; }
+  }
+  @media (max-width: 600px) {
+    header { gap:6px 12px; padding:12px 14px 4px; }
+    header > .sub { display:none; }
+    header h1 { font-size:19px; flex:1; }
+    #paneltabs { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+    #paneltabs button[data-panel] { white-space:nowrap; flex:none; }
+    #stagetabs { gap:6px; }
+    #stagetabs .spacer { display:none; }
+    #view3d { aspect-ratio:4 / 5; }
+    .bar3d { left:6px; right:6px; bottom:6px; gap:6px; }
+    .bar3d .seg button { padding:6px 9px; font-size:13px; }
+    .diffs { grid-template-columns:minmax(0,1fr); }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation-duration:0s !important; } }
+  @media print { html, body { background:#fff; } header, .tabs, .legend, #sheet, details, .actions, .hide-print { display:none !important; } main { display:block; } #panel { box-shadow:none; } }
+</style>
+</head>
+<body>
+<div id="big" hidden><div class="fit"></div><button class="close secondary" id="bigclose">Close</button><span class="tip"></span></div>
+<header>
+  <h1>Your planning drawings</h1><span class="sub">Tell us about your house; we draw it to scale as you go.</span>
+  <span id="status" class="pill">loading…</span>
+  <button class="link" id="restart">Start again</button>
+</header>
+<main>
+  <section class="card">
+    <div class="tabs" id="stagetabs">
+      <span id="stagelist" class="stagelist"></span>
+      <span class="spacer"></span>
+      <span class="seg" role="group" aria-label="View"><button id="as-drawings" class="on">Drawings</button><button id="as-3d">3D</button></span>
+      <span id="pager"><button id="prev">‹</button><span id="sheetno" class="sub"></span><button id="next">›</button><button id="enlarge" title="See this sheet full screen">Enlarge</button></span>
+    </div>
+    <div id="sheet"><div class="empty">Your drawing appears here as soon as you tell us about your house.</div></div>
+    <div id="view3d" hidden>
+      <div id="canvas3d"></div>
+      <div class="bar3d">
+        <span class="seg" role="group" aria-label="How to look"><button data-look="outside" class="on">Outside</button><button data-look="cutaway">Look inside</button><button data-look="walk">Walk in</button></span>
+        <span class="seg" id="floors3d" role="group" aria-label="Floor"></span>
+        <span class="walkpad" aria-label="Walk"><button data-key="arrowup" aria-label="Forward">▲</button><button data-key="arrowdown" aria-label="Back">▼</button></span>
+        <span class="sub" id="hint3d">Drag to turn, scroll to zoom.</span>
+      </div>
+    </div>
+    <div id="tools" hidden></div>
+    <div class="legend">
+      <span><span class="sw" style="border-color:var(--amber)"></span>rough or guessed: to confirm</span>
+      <span><span class="sw" style="border-color:var(--ghost)"></span>still needed</span>
+      <span id="problems"></span>
+    </div>
+  </section>
+  <section class="card" id="panel">
+    <div class="tabs" id="paneltabs" hidden>
+      <button data-panel="ask" class="on">Questions</button>
+      <button data-panel="measure" id="measure-tab">To measure</button>
+      <button data-panel="answers" id="answers-tab">Your answers</button>
+      <button data-panel="ideas" id="ideas-tab" hidden>Options</button>
+      <button data-panel="submit" id="submit-tab" hidden>Before you send it</button>
+    </div>
+    <div id="view"></div>
+    <details id="dsl" hidden><summary class="sub">The DSL behind it</summary><textarea id="src" spellcheck="false"></textarea></details>
+  </section>
+</main>
+<script type="importmap">{ "imports": { "three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/" } }</script>
+<script type="module">
+import { loadEngine } from "./engine.js";
+
+const call = await loadEngine("./plandsl_wasm.wasm");
+const TOUCH = matchMedia("(pointer: coarse)").matches;
+// Whether the server is here (the AI and map steps). A static copy of the page,
+// e.g. a hosted demo, runs everything else in the browser without it.
+const server = await fetch("./api/ping").then((r) => r.ok && r.json()).then((j) => !!(j && j.ok)).catch(() => false);
+// Without the server, the page can call Claude itself with an Anthropic API key
+// the person types in. The key stays in this variable only: never saved, gone
+// when the tab is closed or reloaded.
+let apiKey = "";
+let browserLLM = null;
+async function llm() {
+  if (!browserLLM) {
+    const [{ default: Anthropic }, { makeLLM }, reference, example] = await Promise.all([
+      import("./vendor/anthropic.js"), import("./llm.js"),
+      fetch("./reference-v2.md").then((r) => r.text()), fetch("./starter.pdsl").then((r) => r.text()),
+    ]);
+    browserLLM = makeLLM({
+      Anthropic, reference, example,
+      newClient: () => new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 1 }),
+      words: { refused: "Anthropic refused that API key. Check it and enter it again.", none: "Enter your Anthropic API key first." },
+    });
+  }
+  return browserLLM;
+}
+const ai = () => server || !!apiKey;
+// Asks Claude through the server, or straight from the page with the key.
+async function askLLM(what, args) {
+  if (server) {
+    const r = await fetch(`./api/${what}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) });
+    return r.json().catch(() => ({ ok: false, error: "The server's reply could not be read." }));
+  }
+  if (!apiKey) return { ok: false, error: "Enter your Anthropic API key first." };
+  try { return { ok: true, ...(await (await llm())[what](args, call)) }; }
+  catch (e) { return { ok: false, error: e.name === "CaptureError" || e.constructor?.name === "CaptureError" ? e.message : /fetch|network/i.test(String(e.message)) ? "Could not reach Anthropic. Check the connection and try again." : String(e.message || e) }; }
+}
+// The key box, shown only without the server.
+function keyBox() {
+  if (server) return "";
+  return `<div class="keybox"><label for="apikey"><b>Anthropic API key</b> (for the AI steps)</label>
+    <div class="photo"><input class="txt" id="apikey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" value="${esc(apiKey)}"><span class="sub">${apiKey ? "Kept in this tab only, until you close or reload it." : "Kept in this tab only. It goes straight to Anthropic, nowhere else."}</span></div></div>`;
+}
+function wireKey() {
+  const k = $("apikey");
+  if (k) k.onchange = () => { apiKey = k.value.trim(); render(); };
+}
+const today = new Date().toISOString().slice(0, 10);
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const words = (c) => ({ "party-wall": "joined to next door", boundary: "a gap to the boundary", national: "another council" })[c] ?? c.replace(/-/g, " ");
+
+// A file in the old forms (`demolish`, `remove W2`, `as W3`, things restated
+// without `change`) moves to the change model when it is loaded; it draws the same.
+const upgrade = (text) => { try { const r = text && call({ cmd: "upgrade", src: text }); return r && r.ok ? r.src : text; } catch { return text; } };
+// Kept in this browser only, so a reload does not lose the work.
+const saved = JSON.parse(localStorage.getItem("plandsl") || "{}");
+let src = upgrade(saved.src || ""), said = saved.said || "", notes = saved.notes || null;
+let mode = src ? (saved.mode || "ask") : "start";
+let stage = "existing", sheetNo = 0, sheets = [], qs = null, skipped = new Set(), current = null, error = "", busy = false, photo = null;
+// The object picked on the drawing, and the last refusal, if any.
+let picked = null, actError = "", blocked = [];
+// Files the DSL names (the location plan's map), base64 by name, and each map's size in pixels.
+let files = saved.files || {}, mapSizes = saved.mapSizes || {}, mapWarn = "", showLocation = false;
+const save = () => {
+  try { localStorage.setItem("plandsl", JSON.stringify({ src, said, notes, mode, files, mapSizes })); }
+  catch {
+    localStorage.setItem("plandsl", JSON.stringify({ src, said, notes, mode }));
+    mapWarn = "The map is too large to keep in this browser: add it again after a reload.";
+  }
+};
+
+// Settled: answered, kept findings, and rough figures nobody needs measured.
+const settled = (q) => q.kind === "decided" || q.kind === "answered" || (q.kind === "estimate" && !q.measure);
+// On the measuring list: measurements of the house as it is, not known or only rough.
+const toMeasure = (q) => q.measure && ["gap", "estimate", "missing"].includes(q.kind);
+// Asked one at a time: what someone can answer without a tape measure.
+// An error's fix, unless it is written for the file (DSL words, a template).
+const plainFix = (f) => (f && !/[`<]|it takes:|plandsl /.test(f) ? f : "");
+const askable = (q) => !settled(q) && !toMeasure(q);
+
+// The questions left behind (answered or put aside), newest last, for "Back".
+const history = [];
+const where = (q) => ({ stage: q.stage, statement: q.statement, field: q.field, question: q.question, kind: q.kind, line: q.line });
+function find(w) {
+  const near = (list) => list.sort((a, b) => Math.abs(a.line - w.line) - Math.abs(b.line - w.line))[0];
+  const all = qs.questions, same = (q) => q.stage === w.stage && q.statement === w.statement;
+  return near(all.filter((q) => same(q) && q.field === w.field && q.question === w.question))
+    || (w.kind === "missing" && near(all.filter((q) => same(q) && q.kind === "answered")))
+    || (w.kind === "decision" && all.find((q) => q.question === w.question))
+    || (w.field && near(all.filter((q) => same(q) && q.field === w.field)));
+}
+
+// Order: the facts every drawing needs, then blanks, other missing facts, council findings, guesses.
+const rank = (q) => (q.source === "structure" ? 0 : ({ gap: 1, missing: 2, decision: 3, confirm: 4, estimate: 5 })[q.kind] ?? 6) * 10 + (q.policy === "must" ? 0 : 5);
+function next() {
+  const open = qs.questions.filter((q) => askable(q) && !skipped.has(q.id));
+  open.sort((a, b) => rank(a) - rank(b) || a.line - b.line);
+  return open[0] || null;
+}
+
+function refresh() {
+  save();
+  const started = mode !== "start";
+  $("paneltabs").hidden = !started;
+  $("dsl").hidden = !started;
+  $("src").value = src;
+  if (!src) {
+    qs = null;
+    $("sheet").innerHTML = `<div class="empty">Your drawing appears here as soon as you tell us about your house.</div>`;
+    $("status").textContent = "getting started";
+    $("status").className = "pill";
+    $("sheetno").textContent = ""; $("problems").textContent = "";
+    return render();
+  }
+  qs = call({ cmd: "questions", src }).result;
+  versions = call({ cmd: "versions", src }).versions || [];
+  const plans = planStage();
+  $("submit-tab").hidden = !plans; $("ideas-tab").hidden = !plans;
+  if (!plans && (mode === "submit" || mode === "ideas")) mode = "ask";
+  if (!versions.some((v) => v.id === stage)) stage = plans && stage !== "existing" ? plans : "existing";
+  renderStages();
+  if (as3d) show3d();
+  const p = call({ cmd: "preview", src, stage, date: today, files });
+  sheets = p.ok ? p.sheets : [];
+  blocked = p.ok ? [] : (p.errors || []);
+  // Just placed on the map: show the location plan.
+  if (showLocation) { showLocation = false; const i = sheets.findIndex((x) => /Location plan/.test(x.title)); if (i >= 0) sheetNo = i; }
+  sheetNo = Math.min(sheetNo, Math.max(0, sheets.length - 1));
+  $("sheet").innerHTML = p.ok && sheets.length ? sheets[sheetNo].svg
+    : `<div class="empty">We can draw this once we know a little more:<br>${esc((p.errors || []).map((e) => e.said || e.message).join("; ") || "keep going with the questions")}</div>`;
+  $("sheetno").textContent = sheets.length ? ` ${sheetNo + 1} / ${sheets.length} ` : "";
+  overlay();
+  const bad = p.ok ? p.problems.filter((d) => d.severity === "error").length : 0;
+  const said2 = [bad ? `${bad} drawing problem(s) until the blanks are filled` : "", ...(p.ok ? p.problems.filter((d) => d.rule === "location-plan").map((d) => d.said || d.message) : []), ...((sheets[sheetNo] || {}).notes || []), mapWarn];
+  $("problems").textContent = said2.filter(Boolean).join(" · ");
+  const ask = qs.questions.filter(askable).length, meas = qs.questions.filter(toMeasure).length;
+  $("status").textContent = qs.ready_to_submit ? "ready to submit" : `${ask} question(s) · ${meas} to measure`;
+  $("status").className = "pill" + (qs.ready_to_draw ? " ready" : "");
+  $("measure-tab").textContent = `To measure (${meas})`;
+  $("answers-tab").textContent = `Your answers (${qs.questions.filter(settled).length})`;
+  if (!current || !qs.questions.some((q) => q.id === current.id)) current = next();
+  render();
+}
+
+// ---------------------------------------------------------------- acting on the drawing
+// Each object on a plan is outlined invisibly over the drawing; picked, its
+// actions show below it. The engine does the change and checks it.
+const objectsHere = () => (sheets[sheetNo] && sheets[sheetNo].objects) || [];
+function overlay() {
+  const svg = $("sheet").querySelector("svg");
+  if (!svg) { picked = null; $("tools").hidden = true; return; }
+  // Keep the pick across a redraw: by id, or by kind and label (a moved wall's id changes).
+  if (picked) picked = objectsHere().find((o) => o.id === picked.id) || objectsHere().find((o) => o.kind === picked.kind && o.label === picked.label) || null;
+  const ns = "http://www.w3.org/2000/svg";
+  const g = document.createElementNS(ns, "g");
+  // Red and amber flags on the parts they belong to; the paper takes the worst one's tint.
+  const fl = flagsHere();
+  $("sheet").classList.toggle("flag-red", fl.overall === "red");
+  $("sheet").classList.toggle("flag-amber", fl.overall === "amber");
+  const partOf = (o) => o.id.split(":").slice(2).join(":");
+  for (const o of objectsHere().filter((o) => o.kind === "part" && fl.parts[partOf(o)])) {
+    const f = fl.parts[partOf(o)];
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", "M" + o.outline.map((q) => q.join(" ")).join(" L") + " Z");
+    p.setAttribute("class", `flagpart ${f.flag}`);
+    const t = document.createElementNS(ns, "title");
+    t.textContent = `${f.name}: ${(FLAG[f.flag] || FLAG.amber)[0].toLowerCase()}. Click for why.`;
+    p.appendChild(t);
+    p.addEventListener("click", (e) => { e.stopPropagation(); showFlag(f.part); });
+    g.appendChild(p);
+    // A marker at the part's top corner, like a question pin.
+    const xs = o.outline.map((q) => q[0]), ys = o.outline.map((q) => q[1]);
+    const mx = Math.min(...xs), my = Math.min(...ys), r = 3.2;
+    const c = document.createElementNS(ns, "g");
+    c.setAttribute("class", `flagmark ${f.flag}`);
+    c.innerHTML = `<circle cx="${mx + r + 1}" cy="${my + r + 1}" r="${r}"/><text x="${mx + r + 1}" y="${my + r + 2.3}" text-anchor="middle">!</text>`;
+    c.addEventListener("click", (e) => { e.stopPropagation(); showFlag(f.part); });
+    g.appendChild(c);
+  }
+  for (const o of objectsHere()) {
+    if (o.kind === "part") continue;
+    // A question pin: the engine drew the "?"; this is its hit area.
+    if (o.kind === "question") {
+      const p = document.createElementNS(ns, "path");
+      p.setAttribute("d", "M" + o.outline.map((q) => q.join(" ")).join(" L") + " Z");
+      p.setAttribute("class", "pin");
+      const t = document.createElementNS(ns, "title");
+      t.textContent = (o.ask && o.of > 1 ? `${o.ask}. ` : "") + `${o.label}: what we need to know`;
+      p.appendChild(t);
+      p.addEventListener("click", (e) => { e.stopPropagation(); openPin(o, e.clientX, e.clientY); });
+      g.appendChild(p);
+      continue;
+    }
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", "M" + o.outline.map((q) => q.join(" ")).join(" L") + " Z");
+    p.setAttribute("class", "obj" + (o.locked ? " locked" : "") + (picked && picked.id === o.id ? " sel" : ""));
+    const t = document.createElementNS(ns, "title");
+    t.textContent = o.label + (o.locked ? ` (${o.locked})` : "");
+    p.appendChild(t);
+    p.addEventListener("click", (e) => { e.stopPropagation(); picked = o; actError = ""; overlay(); });
+    g.appendChild(p);
+  }
+  svg.appendChild(g);
+  svg.onclick = () => { picked = null; actError = ""; overlay(); };
+  // Redraw only the highlight: drop the old layer if overlay() ran before on this svg.
+  if (svg.dataset.layer) svg.querySelectorAll(":scope > g[data-objects]").forEach((x) => x.remove());
+  g.dataset.objects = "1"; svg.dataset.layer = "1";
+  tools();
+}
+// The flags of the design on the drawing: the worst overall, and each red or
+// amber part by name.
+function flagsHere() {
+  const o = stage !== "existing" && ((optionsNow() || {}).options || []).find((x) => x.id === stage);
+  const f = o && o.flag;
+  const parts = {};
+  for (const p of (f && f.parts) || []) if (p.flag === "red" || p.flag === "amber") parts[p.part] = p;
+  return { option: o || null, overall: f && f.overall !== "green" ? f.overall : null, parts };
+}
+// A flag on the drawing, clicked: the side panel shows that one flag.
+let flagPart = null;
+function showFlag(part) { closePin(); flagPart = part; mode = "flag"; render(); }
+function renderFlag() {
+  const fl = flagsHere(), o = fl.option;
+  const all = o && o.flag ? o.flag.parts.filter((p) => p.flag !== "green") : [];
+  const f = all.find((p) => p.part === flagPart) || all[0];
+  if (!o || !f) { mode = "ideas"; return render(); }
+  const route = o.route ? (ROUTE[o.route.kind] || ROUTE.unknown) : null;
+  const others = all.filter((p) => p !== f);
+  $("view").innerHTML = `
+    <p class="sub"><a href="#" id="flagback">Back to your options</a></p>
+    <div class="verdict"><span class="dot ${esc(f.flag)}" aria-hidden="true"></span><h2 class="q-title" style="margin:0">${esc(f.name.charAt(0).toUpperCase() + f.name.slice(1))}: ${esc((FLAG[f.flag] || FLAG.amber)[0].toLowerCase())}</h2></div>
+    ${(f.why || []).length ? `<ul>${f.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+    <p class="sub">In ${esc(vname(vby(o.id)) || o.id)}${route ? `, which is ${esc(route[0].charAt(0).toLowerCase() + route[0].slice(1))}` : ""}. A flag says whether the design meets the rules it is judged by; whether it needs an application is a separate answer. Our best reading of the rules, not a decision.</p>
+    ${others.length ? `<p class="sub" style="margin-bottom:2px">Other flags on this design:</p><ul class="flags">${others.map((p) => `<li><span class="dot ${esc(p.flag)}" aria-hidden="true"></span><div><a href="#" data-flag="${esc(p.part)}">${esc(p.name.charAt(0).toUpperCase() + p.name.slice(1))}</a></div></li>`).join("")}</ul>` : ""}
+    ${askBox(o.id)}`;
+  $("flagback").onclick = (e) => { e.preventDefault(); mode = "ideas"; render(); };
+  for (const a of document.querySelectorAll("[data-flag]")) a.onclick = (e) => { e.preventDefault(); showFlag(a.dataset.flag); };
+  wireAsk();
+}
+// A question pin, tapped: what is needed for that thing, why, how to measure
+// it, and a box to answer in. The answer is written into the file and redrawn.
+function openPin(o, x, y) {
+  closePin();
+  const open = ((qs && qs.questions) || []).filter((q) => q.line === o.line && !settled(q));
+  const box = document.createElement("div");
+  box.id = "pinbox";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-label", `${o.label}: questions`);
+  const one = (q, i) => {
+    let a;
+    if (q.choices.length) a = q.choices.map((c, k) => `<button class="chip" data-i="${i}" data-v="${esc(c)}">${esc((q.labels || [])[k] || words(c))}</button>`).join("");
+    else if (q.answer === "yes-no") a = `<button class="chip" data-i="${i}" data-v="yes">Yes</button><button class="chip" data-i="${i}" data-v="no">No</button>`;
+    else if (isNumber(q)) a = `<input class="txt" id="pin-${i}" inputmode="numeric" value="${esc(q.value ?? q.default ?? "")}" placeholder="${q.unit || ""}">${q.unit ? " mm" : ""} <button class="primary" data-i="${i}" data-num="1">Save</button>`;
+    else a = `<input class="txt" id="pin-${i}" value="${esc(q.value ?? "")}"> <button class="primary" data-i="${i}" data-num="1">Save</button>`;
+    if (q.kind === "confirm") a = `<button class="secondary" data-i="${i}" data-ok="1">Yes, that's right</button> ` + a;
+    return `<div class="pq"><div class="pt">${esc(q.question)}</div><div class="pw">${esc(q.why)}</div>
+      ${q.how ? `<div class="ph"><b>How to measure:</b> ${esc(q.how)}</div>` : ""}<div class="pa">${a}</div></div>`;
+  };
+  box.innerHTML = `<button class="x" title="Close" aria-label="Close">×</button><div class="sub" style="margin-bottom:8px">${o.ask && o.of > 1 ? `Question ${o.ask} of ${o.of} · ` : ""}<b>${esc(o.label)}</b></div>
+    ${open.length ? open.map(one).join("") : `<p>Nothing left to ask about this one.</p>`}<div class="err" id="pin-err"></div>`;
+  document.body.appendChild(box);
+  const w = box.offsetWidth, h = box.offsetHeight;
+  box.style.left = Math.max(12, Math.min(x + 12, innerWidth - w - 12)) + "px";
+  box.style.top = Math.max(12, Math.min(y + 12, innerHeight - h - 12)) + "px";
+  box.querySelector(".x").onclick = closePin;
+  const send = (q, values) => {
+    const r = call({ cmd: "answer", src, id: q.id, values });
+    if (!r.ok) { $("pin-err").textContent = r.errors.map((e) => e.said || e.message).join("\n"); return; }
+    src = r.src; closePin(); refresh();
+  };
+  for (const b of box.querySelectorAll("button[data-i]")) b.onclick = () => {
+    const q = open[Number(b.dataset.i)];
+    if (b.dataset.ok) return send(q, []);
+    if (b.dataset.num) { const v = $("pin-" + b.dataset.i).value.trim(); return v ? send(q, [v]) : null; }
+    send(q, [b.dataset.v]);
+  };
+  const first = box.querySelector("input, button.chip, button.primary");
+  if (first) first.focus();
+}
+function closePin() { const b = $("pinbox"); if (b) b.remove(); }
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePin(); });
+document.addEventListener("click", (e) => { const b = $("pinbox"); if (b && !b.contains(e.target)) closePin(); });
+
+function tools() {
+  const t = $("tools");
+  if (!picked) { t.hidden = true; return; }
+  t.hidden = false;
+  const o = picked;
+  let h = `<span class="what">${esc(o.label)}</span>`;
+  if (o.locked) h += `<span class="why">Can't be changed here: ${esc(o.locked)}.</span>`;
+  else for (const a of o.actions) {
+    if (a.kind === "toggle") h += `<span class="act">${esc(a.label)}: ${esc(a.value)} <button data-a="${a.id}" data-n="0" title="Change to ${esc(a.other)}">→ ${esc(a.other)}</button></span>`;
+    else if (a.id === "east") h += `<span class="act">Move <button data-a="east" data-n="${-a.step}" title="West">←</button><button data-a="east" data-n="${a.step}" title="East">→</button></span>`;
+    else if (a.id === "south") h += `<span class="act"><button data-a="south" data-n="${-a.step}" title="Up the map">↑</button><button data-a="south" data-n="${a.step}" title="Down the map">↓</button></span>`;
+    else if (a.id === "facing") h += `<span class="act">Turn <button data-a="facing" data-n="${-a.step}" title="Anticlockwise ([)">↺</button><b>${a.value}°</b><button data-a="facing" data-n="${a.step}" title="Clockwise (])">↻</button></span>`;
+    else if (a.id === "move") {
+      const [lo, hi] = /front or rear/.test(a.label) ? ["↓", "↑"] : ["←", "→"];
+      h += `<span class="act">${esc(a.label.replace(/^Move .*/, "Move"))} <button data-a="move" data-n="${-a.step}" title="${-a.step} mm">${lo}</button><button data-a="move" data-n="${a.step}" title="+${a.step} mm">${hi}</button></span>`;
+    } else h += `<span class="act">${esc(a.label)} <button data-a="${a.id}" data-n="${-a.step}">−</button><b>${a.value}</b> mm<button data-a="${a.id}" data-n="${a.step}">+</button></span>`;
+  }
+  if (actError) h += `<span class="err">${esc(actError)}</span>`;
+  t.innerHTML = h;
+  for (const b of t.querySelectorAll("button[data-a]")) b.onclick = () => act(b.dataset.a, Number(b.dataset.n));
+}
+function act(action, amount) {
+  const r = call({ cmd: "act", src, stage, object: picked.id, action, amount });
+  if (!r.ok) { actError = r.errors.map((e) => (e.said || e.message) + (plainFix(e.fix) ? " (" + plainFix(e.fix) + ")" : "")).join("\n"); return tools(); }
+  actError = ""; src = r.src; refresh();
+}
+// Arrow keys move the picked wall, door or window by one step (up: deeper rear extension).
+document.addEventListener("keydown", (e) => {
+  if (!picked || picked.locked || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+  // The site on the map: arrows move it, [ and ] turn it.
+  if (picked.kind === "location-site") {
+    const k = { ArrowLeft: ["east", -1], ArrowRight: ["east", 1], ArrowUp: ["south", -1], ArrowDown: ["south", 1], "[": ["facing", -1], "]": ["facing", 1] }[e.key];
+    if (!k) return;
+    e.preventDefault();
+    return act(k[0], k[1] * picked.actions.find((x) => x.id === k[0]).step);
+  }
+  const a = picked.actions.find((x) => x.id === "move" || x.id === "depth");
+  if (!a) return;
+  const along = /front or rear/.test(a.label) || a.id === "depth";
+  const dir = { ArrowLeft: along ? 0 : -1, ArrowRight: along ? 0 : 1, ArrowUp: along ? 1 : 0, ArrowDown: along ? -1 : 0 }[e.key];
+  if (!dir) return;
+  e.preventDefault();
+  act(a.id, dir * a.step);
+});
+
+function render() {
+  for (const b of document.querySelectorAll("[data-panel]")) b.classList.toggle("on", b.dataset.panel === mode);
+  ({ start: renderStart, review: renderReview, ask: renderQuestion, measure: renderMeasure, answers: renderAnswers, submit: renderSubmit, ideas: renderIdeas, flag: renderFlag })[mode]();
+  if (mode === "ask") showBlocked();
+}
+
+// When the answers do not fit together, nothing can be drawn and no question
+// is left to put it right: say what is wrong, and offer the answers given in
+// that part of the file to change.
+function showBlocked() {
+  if (!blocked.length || !qs) return;
+  const ls = src.split("\n");
+  const span = (n) => {
+    // 0.1: a block header (`site`) runs to its `end site`.
+    const head = (ls[n - 1] || "").trim();
+    if (/^[a-z-]+$/.test(head) || /^(scheme|revision) /.test(head)) {
+      const end = ls.findIndex((l, i) => i >= n && l.trim() === `end ${head.split(" ")[0]}`);
+      if (end >= 0) return [n, end + 1];
+    }
+    if (!/\{\s*$/.test(ls[n - 1] || "")) return [n, n];
+    for (let i = n, depth = 1; i < ls.length; i++) {
+      depth += (ls[i].match(/\{/g) || []).length - (ls[i].match(/\}/g) || []).length;
+      if (depth <= 0) return [n, i + 1];
+    }
+    return [n, ls.length];
+  };
+  const near = new Map();
+  for (const e of blocked) {
+    const [a, b] = span(e.line || 0);
+    for (const q of qs.questions) if (settled(q) && q.line >= a && q.line <= b && q.kind !== "decided") near.set(q.id, q);
+  }
+  const list = [...near.values()].slice(0, 6);
+  const box = document.createElement("div");
+  box.className = "blocked";
+  box.innerHTML = `<b>These answers don't fit together, so nothing can be drawn yet.</b>
+    <ul>${blocked.map((e) => `<li>${esc(e.said || e.message)}</li>`).join("")}</ul>
+    ${list.length ? `<div>Change one of these:</div><div class="chips">${list.map((q) => `<button class="chip" data-fix="${esc(q.id)}">${esc(q.question)} <span class="was">${esc(words(q.value ?? ""))}</span></button>`).join("")}</div>`
+      : `<div>Look through <button class="link" id="seeanswers">your answers</button> for the one that changed it.</div>`}`;
+  $("view").prepend(box);
+  for (const b of box.querySelectorAll("[data-fix]")) b.onclick = () => { leave(current); current = qs.questions.find((q) => q.id === b.dataset.fix); render(); };
+  if ($("seeanswers")) $("seeanswers").onclick = () => { mode = "answers"; refresh(); };
+}
+
+// ---------------------------------------------------------------- 1. tell us
+const HINTS = ["What kind of house (detached, semi, terrace)", "Which side joins next door", "How many floors", "Roof shape", "The rooms on each floor", "Rough room sizes", "Garage, porch or extensions", "Which way the front faces"];
+function renderStart() {
+  $("view").innerHTML = `
+    ${server ? "" : `<div class="q-why">This copy runs entirely in your browser. To describe a house in your own words, add an Anthropic API key; or start from the made-up example house.</div>${keyBox()}`}
+    <h2 class="q-title">Tell us about your house as it is now</h2>
+    <div class="q-why">In your own words, whatever you know. Say how sure you are: "the kitchen is about 4 metres long" is fine. Leave out anything you don't know. We'll ask, or put it on a list to measure later.</div>
+    <div class="chips" style="gap:6px;margin-bottom:10px">${HINTS.map((h) => `<span class="hint">${esc(h)}</span>`).join("")}</div>
+    <textarea class="say" id="say" placeholder="e.g. It's a 1930s semi, joined to No. 14 on the right. Two floors and a hipped roof. Downstairs there's a hall, a living room at the front, about 3.8 m square, and a kitchen across the back. There's a garage on the left, about 2.4 m wide. Upstairs, three bedrooms and a bathroom.">${esc(said)}</textarea>
+    <div class="photo"><label class="secondary" style="padding:8px 12px">Add a photo of a sketch<input type="file" id="pic" accept="image/*" hidden></label><span id="picname">${photo ? `<img src="data:${photo.media_type};base64,${photo.data}" alt="your sketch">` : "optional: a rough plan on paper, with any measurements written on it. You can also paste a picture (Ctrl+V) or drop one here."}</span></div>
+    <div class="actions">
+      <button class="primary" id="read" ${busy ? "disabled" : ""}>${busy ? `<span class="spin"></span>Reading it… (up to a minute)` : "Read my description"}</button>
+      <button class="link" id="example">or try a made-up example house</button>
+    </div>
+    <div class="err">${esc(error)}</div>`;
+  error = "";
+  for (const h of document.querySelectorAll(".hint")) h.onclick = () => { const t = $("say"); t.value += (t.value && !/\s$/.test(t.value) ? " " : "") + h.textContent + ": "; t.focus(); };
+  $("say").oninput = () => { said = $("say").value; save(); };
+  $("pic").onchange = async () => { const f = $("pic").files[0]; if (f) { photo = await shrink(f); renderStart(); } };
+  const area = document.querySelector(".photo");
+  area.ondragover = (e) => { e.preventDefault(); area.classList.add("over"); };
+  area.ondragleave = () => area.classList.remove("over");
+  area.ondrop = async (e) => {
+    e.preventDefault(); area.classList.remove("over");
+    const f = [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith("image/"));
+    if (f) { photo = await shrink(f); renderStart(); }
+  };
+  $("read").onclick = read;
+  wireKey();
+  $("example").onclick = async () => { src = upgrade(await (await fetch("./starter.pdsl")).text()); notes = null; mode = "review"; history.length = 0; current = null; refresh(); };
+}
+
+// A picture pasted anywhere on the first page (a screenshot, an image copied
+// from another app) is taken as the sketch, as if chosen with the button.
+document.addEventListener("paste", async (e) => {
+  if (!$("pic")) return;
+  const item = [...(e.clipboardData?.items || [])].find((i) => i.kind === "file" && i.type.startsWith("image/"));
+  const file = item && item.getAsFile();
+  if (!file) return; // plain text goes into the description box as usual
+  e.preventDefault();
+  photo = await shrink(file);
+  renderStart();
+});
+
+// A phone photo is large; the model reads a 1600 px JPEG just as well.
+async function shrink(file) {
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const c = Object.assign(document.createElement("canvas"), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return { media_type: "image/jpeg", data: c.toDataURL("image/jpeg", 0.85).split(",")[1], width: c.width, height: c.height };
+}
+
+async function read() {
+  said = $("say").value;
+  if (!said.trim() && !photo) { error = "Tell us something about the house first, or add a photo of a sketch."; return renderStart(); }
+  if (!ai()) { error = "Enter your Anthropic API key above first, or start with the example house."; return renderStart(); }
+  busy = true; renderStart();
+  try {
+    const out = await askLLM("capture", { text: said, image: photo, ...knownCouncil() });
+    if (!out.ok) throw new Error(out.error);
+    src = out.src; notes = { not_captured: out.not_captured || [], clarify: out.clarify || [], sketch: out.sketch || null };
+    mode = "review"; history.length = 0; current = null; skipped.clear();
+  } catch (e) {
+    error = /Failed to fetch|NetworkError/.test(e.message) ? "Could not reach the capture server. Is it running?" : e.message;
+  }
+  busy = false;
+  refresh();
+}
+
+// ---------------------------------------------------------------- 2. what we understood
+function renderReview() {
+  const house = qs.questions.filter((q) => ["site", "existing"].includes(q.stage) || q.source === "structure");
+  const sure = house.filter((q) => q.kind === "answered"), rough = house.filter((q) => q.kind === "estimate" || q.kind === "confirm");
+  const open = house.filter((q) => q.kind === "gap" || q.kind === "missing");
+  const item = (q) => `<div class="row"><span>${esc(q.question)}${q.value ? ` <b>${esc(words(q.value))}</b>` : ""}</span></div>`;
+  const sect = (title, list, max = 8) => list.length ? `<div class="group">${title} <span class="n">${list.length}</span></div><div class="list">${list.slice(0, max).map(item).join("")}${list.length > max ? `<div class="sub">and ${list.length - max} more</div>` : ""}</div>` : "";
+  $("view").innerHTML = `
+    <h2 class="q-title">Here's what we understood</h2>
+    <div class="q-why">The drawing shows it. Grey outlines are things we don't know yet; amber ones are rough.</div>
+    ${sect("You told us", sure)}
+    ${sect("Roughly", rough)}
+    ${sect("Not known yet", open, 6)}
+    ${traced()}
+    ${notes?.not_captured?.length ? `<div class="note"><b>We couldn't use these yet</b><ul>${notes.not_captured.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}
+    ${notes?.clarify?.length ? `<div class="note"><b>${notes.sketch ? "We couldn't make out" : "Worth checking"}</b><ul>${notes.clarify.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}
+    <div class="actions">
+      <button class="primary" id="go">That's right: next questions</button>
+      <button class="secondary" id="again">Change my description</button>
+    </div>`;
+  $("go").onclick = () => { mode = "ask"; current = next(); refresh(); };
+  $("again").onclick = () => { mode = "start"; refresh(); };
+  // A faint line on the sketch: a wall only when the owner says so; the engine
+  // reads the same trace again with it.
+  document.querySelectorAll("[data-wall]").forEach((b) => b.onclick = () => {
+    const k = notes.sketch, n = Number(b.dataset.wall);
+    const q = k.faint.find((x) => x.line === n);
+    if (q) q.done = true;
+    if (b.dataset.yes === "1") {
+      k.walls = [...(k.walls || []), n];
+      const r = call({ cmd: "sketch", trace: k.trace, walls: k.walls, ...(k.base ? { src: k.base } : {}) });
+      if (r.ok) { src = r.src.endsWith("\n") ? r.src : r.src + "\n"; k.assumed = r.assumed; }
+    }
+    refresh();
+  });
+}
+
+// The sketch as we read it: the photo with each room we found outlined and
+// named, a floor at a time, and what we assumed to read it.
+function traced() {
+  const k = notes?.sketch;
+  if (!k?.trace?.floors?.length || !photo || !k.width) return "";
+  const fs = Math.max(k.width, k.height) / 55;
+  const box = (b, cls) => Array.isArray(b) && b.length === 4 ? `<rect class="${cls}" x="${b[0]}" y="${b[1]}" width="${b[2] - b[0]}" height="${b[3] - b[1]}"/>` : "";
+  const rooms = k.trace.floors.flatMap((f) => f.rooms.map((r) => {
+    const [x0, y0, x1, y1] = r.box || [0, 0, 0, 0];
+    const name = (r.label || r.name || "").replace(/-/g, " ");
+    return `${box(r.box, r.label ? "room" : "room guess")}${(r.more || []).map((m) => box(m, r.label ? "room" : "room guess")).join("")}
+      <text x="${(x0 + x1) / 2}" y="${(y0 + y1) / 2}" font-size="${fs}">${esc(name)}</text>`;
+  })).join("");
+  const doors = k.trace.floors.flatMap((f) => [...(f.doors || []), ...(f.stairs || []), ...(f.bays || [])].map((d) => box(d.box, "mark"))).join("");
+  return `<div class="group">From your sketch</div>
+    <div class="traced"><svg viewBox="0 0 ${k.width} ${k.height}" role="img" aria-label="Your sketch with the rooms we found outlined">
+      <image href="data:${photo.media_type};base64,${photo.data}" width="${k.width}" height="${k.height}"/>${rooms}${doors}</svg></div>
+    <div class="sub">Rooms we found are outlined. Dashed ones had no label, so we worked out what they are.</div>
+    ${(k.faint || []).filter((q) => !q.done).map((q) => `<div class="note"><b>${esc(q.question)}</b>
+      <div class="actions"><button class="secondary" data-wall="${q.line}" data-yes="1">Yes, it's a wall</button><button class="secondary" data-wall="${q.line}" data-yes="0">No, it was rubbed out</button></div></div>`).join("")}
+    ${k.assumed?.length ? `<div class="note"><b>What we assumed</b><ul>${k.assumed.map((n) => `<li>${esc(n)}</li>`).join("")}</ul><div class="sub">If any of these is wrong, change your description or the photo and read it again.</div></div>` : ""}`;
+}
+
+// ---------------------------------------------------------------- 3. questions
+function leave(q) { if (q) history.push(where(q)); }
+function back() {
+  while (history.length) {
+    const q = find(history.pop());
+    if (q) { current = q; mode = "ask"; return render(); }
+  }
+}
+
+const sureBox = (rough) => `<span class="sure"><button data-sure="sure" class="${rough ? "" : "on"}">I'm sure</button><button data-sure="about" class="${rough ? "on" : ""}">Roughly</button></span>`;
+const isNumber = (q) => q.choices.length === 0 && (["number", "drag", "step"].includes(q.answer) && q.field !== "place" || q.field === "width" || q.field === "depth");
+
+// Who measured the house; the engine words the line on the sheets from it.
+const SURVEY = {
+  owner: ["I did, or someone in the household", ""],
+  surveyor: ["A surveyor", "The surveyor's or firm's name"],
+  drawings: ["From old drawings, checked on site", "Which drawings, e.g. the 1934 building plans"],
+  other: ["Something else", "The line to print, e.g. Existing house drawn from a laser scan."],
+};
+// The location plan's map: one the person has bought, or bought here.
+const PAPER = { A4: 297, A3: 420 };
+function mapControl() {
+  return `<div class="chips"><button class="chip on" data-map="upload">I have a map</button><button class="chip" data-map="buy">Buy one here</button></div>
+    <div id="m-upload" style="margin-top:10px">
+      <div class="photo"><label class="secondary" style="padding:8px 12px">Choose the map (PDF, PNG or JPEG)<input type="file" id="mapfile" accept="application/pdf,image/png,image/jpeg" hidden></label><span id="mapname" class="sub">${pendingMap ? esc(pendingMap.name) : "as the map seller sent it"}</span></div>
+      <p class="sub">Printed at 1:<select id="mapscale"><option>1250</option><option>2500</option></select><span id="paperpick"${pendingMap && pendingMap.pageMm ? " hidden" : ""}> on <select id="mappaper"><option>A4</option><option>A3</option></select> landscape</span></p>
+      <input class="txt" id="mapcopy" placeholder="The copyright line on the map, with its licence number">
+    </div>
+    <div id="m-buy" hidden style="margin-top:10px">${sellerList()}</div>`;
+}
+// Licensed map sellers, from the engine's knowledge base (prices as last read).
+// We cannot buy for people yet: they buy there and upload the file here.
+function sellerList() {
+  const r = call({ cmd: "map-sellers", council: (src || "").match(/^council (\S+)/m)?.[1] || "" });
+  const rows = (r.sellers || []).map(m => `<li><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.name)}</a>: ${esc(m.offer)}${m.checked ? ` <span class="sub">(prices as of ${esc(m.checked)})</span>` : ""}</li>`).join("");
+  return `<p class="sub">Buy a 1:1250 location plan of your address from a licensed Ordnance Survey seller, as a PDF or PNG, A4 landscape. Leave the red line off: we draw it. Then come back and choose <b>I have a map</b>.</p>
+    <ul class="sellers">${rows}</ul>
+    <p class="sub">Just trying the app? <button class="secondary" id="buymap">Use a sample map</button> It is a made-up street marked SAMPLE and can never be submitted.</p>`;
+}
+let pendingMap = null;
+const fromSrc = (re) => (src.match(re) || [])[1];
+const BEARING = ["north", "north-north-east", "north-east", "east-north-east", "east", "east-south-east", "south-east", "south-south-east", "south", "south-south-west", "south-west", "west-south-west", "west", "west-north-west", "north-west", "north-north-west"];
+const sizeOf = (data, type) => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok({ w: i.naturalWidth, h: i.naturalHeight }); i.onerror = () => bad(new Error("That file is not an image we can read.")); i.src = `data:${type};base64,${data}`; });
+// A PDF map becomes a JPEG here, so the engine only ever sees images. The page
+// is drawn at 300 dpi on white (JPEG has no transparency), its width gives the
+// ground the map covers, and a copyright line printed on it fills in the box.
+const PDF_DPI = 300, PDF_MAX_PX = 5000;
+async function pdfMap(bytes, fileName) {
+  const pdfjs = await import("/vendor/pdfjs/pdf.min.mjs");
+  pdfjs.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.min.mjs";
+  let pdf;
+  try { pdf = await pdfjs.getDocument({ data: bytes }).promise; }
+  catch { throw new Error("That PDF cannot be opened. Try the PNG or JPEG the map seller offers, or save the map as one."); }
+  const page = await pdf.getPage(1);
+  const points = page.getViewport({ scale: 1 });
+  const scale = Math.min(PDF_DPI / 72, PDF_MAX_PX / Math.max(points.width, points.height));
+  const viewport = page.getViewport({ scale });
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.floor(viewport.width); canvas.height = Math.floor(viewport.height);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvas, canvasContext: ctx, viewport, background: "#fff" }).promise;
+  // Only the map, not the seller's margins, title box and legend: the crop keeps
+  // the scale, so its width on paper still gives the ground it covers.
+  const { findMap } = await import("/pdfmap.js");
+  const found = await findMap(pdfjs, page).catch(() => null);
+  let out = canvas, widthPt = points.width;
+  if (found) {
+    out = document.createElement("canvas");
+    out.width = Math.round(found.w * scale); out.height = Math.round(found.h * scale);
+    out.getContext("2d").drawImage(canvas, Math.round(found.x * scale), Math.round(found.y * scale), out.width, out.height, 0, 0, out.width, out.height);
+    widthPt = found.w;
+  }
+  const jpeg = out.toDataURL("image/jpeg", 0.92).split(",")[1];
+  let copyright = "";
+  try {
+    const lines = []; let line = "";
+    for (const it of (await page.getTextContent()).items) { line += it.str || ""; if (it.hasEOL) { lines.push(line); line = ""; } }
+    lines.push(line);
+    copyright = (lines.find((l) => /©|\(c\)|crown copyright|licen[cs]e/i.test(l)) || "").replace(/\s+/g, " ").trim();
+  } catch { /* no text on the page: the person types the line */ }
+  return {
+    name: fileName.replace(/\.pdf$/i, "").replace(/[^A-Za-z0-9._-]/g, "-") + ".jpg",
+    data: jpeg, w: out.width, h: out.height,
+    pageMm: widthPt * 25.4 / 72, cropped: !!found, pages: pdf.numPages, copyright,
+  };
+}
+function useMap(q, m, across, copyright) {
+  if (!copyright) { error = "Add the copyright line printed on the map: the licence requires it on the drawing."; return render(); }
+  files = { ...files, [m.name]: m.data };
+  mapSizes = { ...mapSizes, [m.name]: { w: m.w, h: m.h } };
+  pendingMap = null;
+  submit(q, [m.name, String(across), copyright]);
+}
+// The site starts in the middle of the map, facing the way the house faces; the
+// person then moves and turns it on the location plan.
+function placeSite(q) {
+  const name = fromSrc(/^\s*location-map\s+"([^"]+)"/m), across = Number(fromSrc(/^\s*location-map\s+"[^"]+"\s+across\s+(\d+)/m));
+  const size = mapSizes[name];
+  if (!size || !files[name]) { error = "Add the map first."; return render(); }
+  const r = (v) => String(Math.round(v / 250) * 250);
+  const facing = Math.max(0, BEARING.indexOf(fromSrc(/^front-faces\s+(\S+)/m))) * 22.5;
+  if (planStage()) stage = planStage();
+  showLocation = true;
+  submit(q, [r(across / 2), r(across * size.h / size.w / 2), String(Math.round(facing))]);
+}
+
+function control(q) {
+  if (q.statement === "location-map") return mapControl();
+  if (q.statement === "location-site") return `<p class="sub">We'll put the red outline in the middle of the map, facing the way your house faces. Then pick it on the location plan and move it (arrow keys) or turn it ([ and ]) until it sits on your plot.</p>`;
+  if (q.kind === "decision") {
+    return `<div class="chips"><button class="chip" data-v="change">Change the design</button><button class="chip" data-v="keep">Keep it and explain why</button></div>
+            <input class="txt" id="reason" placeholder="Why is it acceptable? (goes in the covering letter)" style="margin-top:10px">`;
+  }
+  if (q.statement === "survey-source") {
+    return `<div class="chips">${Object.entries(SURVEY).map(([v, [label]]) => `<button class="chip" data-v="${v}">${label}</button>`).join("")}</div>
+            <input class="txt" id="text" hidden style="margin-top:10px">`;
+  }
+  if (q.statement === "material" && q.kind === "missing") {
+    return `<div class="chips"><button class="chip on" data-v="match">Match the house</button><button class="chip" data-v="new">Something new</button></div>
+            <input class="txt" id="text" placeholder="e.g. white render" style="margin-top:10px">`;
+  }
+  if (q.choices.length) return `<div class="chips">${q.choices.map((c, i) => `<button class="chip${c === q.value ? " on" : ""}" data-v="${esc(c)}">${esc((q.labels || [])[i] || words(c))}</button>`).join("")}</div>`;
+  if (q.answer === "yes-no") return `<div class="chips"><button class="chip" data-v="yes">Yes</button><button class="chip" data-v="no">No</button></div>`;
+  if (isNumber(q)) {
+    const v = q.value ?? q.default ?? "";
+    // A count (flood zone, photos) has no unit and goes up in ones.
+    const mm = q.unit !== "";
+    const step = mm ? 100 : 1;
+    return `<div class="num"><button data-step="-${step}">−</button><input id="num" inputmode="numeric" value="${esc(v)}" placeholder="${mm ? "mm" : ""}"><button data-step="${step}">+</button>${mm ? `<span class="unit">mm</span>${sureBox(q.kind === "estimate")}` : ""}</div>`;
+  }
+  return `<input class="txt" id="text" placeholder="Type or say it" value="${esc(q.kind === "answered" ? q.value ?? "" : "")}">`;
+}
+
+function renderQuestion() {
+  const q = current;
+  const backBtn = history.length ? `<button class="secondary" id="back">‹ Back</button>` : "";
+  if (!q) {
+    const meas = qs.questions.filter(toMeasure).length;
+    // Questions put off with "Later" are still open: offer them again.
+    const later = qs.questions.filter((q) => askable(q) && skipped.has(q.id)).length;
+    $("view").innerHTML = later
+      ? `<div class="done"><h2>${later === 1 ? "One question" : `${later} questions`} left for later</h2><p class="sub">You put ${later === 1 ? "it" : "them"} off. The drawings cannot be sent until ${later === 1 ? "it is" : "they are"} answered.</p><div class="actions" style="justify-content:center">${backBtn}<button class="primary" id="again">Go through ${later === 1 ? "it" : "them"} now</button></div></div>`
+      : meas
+      ? `<div class="done"><div style="font-size:36px">📏</div><h2>That's all we can ask from here</h2><p class="sub">The rest are measurements: ${meas} of them. Take the list round with a tape measure. Rough figures are fine for now; the drawing updates as you go.</p><div class="actions" style="justify-content:center">${backBtn}<button class="primary" id="tomeasure">Open the measuring list</button></div></div>`
+      : `<div class="done"><div style="font-size:40px">✓</div><h2>Everything is settled</h2><p class="sub">The drawings can be made for submission.</p><div class="actions" style="justify-content:center">${backBtn}</div></div>`;
+    if ($("again")) $("again").onclick = () => { skipped.clear(); current = next(); render(); };
+    if ($("tomeasure")) $("tomeasure").onclick = () => { mode = "measure"; refresh(); };
+    if ($("back")) $("back").onclick = back;
+    return;
+  }
+  const n = qs.questions.filter(askable).length;
+  const was = settled(q);
+  const label = was ? "Change your answer" : q.kind === "decision" ? "Council check" : q.kind === "confirm" ? "Please confirm" : q.kind === "estimate" ? "Roughly so far" : q.kind === "missing" ? "About your house" : "About your house";
+  $("view").innerHTML = `
+    <div class="q-head"><span>${label}<span class="tag ${q.policy}">${q.policy}</span></span><span>${n} to go</span></div>
+    <div class="q-title">${esc(q.question)}</div>
+    <div class="q-why">${esc(q.why)}</div>
+    ${q.kind === "decided" ? `<p>You kept it: <b>${esc(q.value)}</b>. To undo, change the reason in the DSL below.</p>` : control(q)}
+    <div class="actions">
+      ${backBtn}
+      ${q.kind === "confirm" ? `<button class="primary" id="ok">Yes, that's right</button>` : ""}
+      ${q.kind === "decided" ? "" : `<button class="primary" id="go">${q.kind === "confirm" ? "Change it" : was ? "Save" : "Next"}</button>`}
+      ${was ? `<button class="secondary" id="skip">${q.kind === "decided" ? "Next" : "Keep it"}</button>`
+            : `<button class="secondary" id="skip">${q.policy === "must" && q.kind !== "confirm" ? "I don't know yet" : "Later"}</button>`}
+      ${q.kind === "answered" ? `<button class="secondary" id="unknown" title="Make it a blank again">I don't know after all</button>` : ""}
+    </div>
+    <div class="err">${esc(error)}</div>`;
+  error = "";
+  let picked = q.statement === "material" && q.kind === "missing" ? "match" : q.kind === "answered" ? q.value : null;
+  let how = q.kind === "estimate" ? "about" : "sure";
+  for (const b of document.querySelectorAll("[data-sure]")) b.onclick = () => { how = b.dataset.sure; document.querySelectorAll("[data-sure]").forEach((x) => x.classList.toggle("on", x === b)); };
+  for (const b of document.querySelectorAll(".chip")) b.onclick = () => {
+    document.querySelectorAll(".chip").forEach((c) => c.classList.remove("on"));
+    b.classList.add("on"); picked = b.dataset.v;
+    if (q.statement === "survey-source") {
+      if (picked === "owner") return submit(q, ["owner", ""]);
+      $("text").hidden = false; $("text").placeholder = SURVEY[picked][1]; $("text").focus();
+      return;
+    }
+    if (q.choices.length || q.answer === "yes-no") submit(q, picked === "national" ? [picked, today] : [picked]);
+  };
+  for (const b of document.querySelectorAll("[data-step]")) b.onclick = () => { const i = $("num"); i.value = (parseInt(i.value || "0", 10) + parseInt(b.dataset.step, 10)); };
+  // The map: upload or get one.
+  for (const b of document.querySelectorAll("[data-map]")) b.onclick = () => {
+    document.querySelectorAll("[data-map]").forEach((x) => x.classList.toggle("on", x === b));
+    $("m-upload").hidden = b.dataset.map !== "upload"; $("m-buy").hidden = b.dataset.map !== "buy";
+    if ($("go")) $("go").hidden = b.dataset.map === "buy";
+  };
+  if ($("mapfile")) $("mapfile").onchange = async () => {
+    const f = $("mapfile").files[0];
+    if (!f) return;
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    try {
+      if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) {
+        $("mapname").innerHTML = `<span class="spin"></span>Reading the PDF…`;
+        pendingMap = await pdfMap(bytes, f.name);
+        $("paperpick").hidden = true;
+        if (pendingMap.copyright && !$("mapcopy").value) $("mapcopy").value = pendingMap.copyright;
+        $("mapname").textContent = `${f.name}: ${pendingMap.cropped ? "the map on it, " : ""}${Math.round(pendingMap.pageMm)} mm wide${pendingMap.pages > 1 ? `, page 1 of ${pendingMap.pages}` : ""}`;
+        return;
+      }
+      const data = btoa(Array.from(bytes, (c) => String.fromCharCode(c)).join(""));
+      const size = await sizeOf(data, f.type);
+      pendingMap = { name: f.name.replace(/[^A-Za-z0-9._-]/g, "-"), data, ...size };
+      $("paperpick").hidden = false;
+      $("mapname").textContent = `${f.name} (${size.w} × ${size.h})`;
+    } catch (e) { pendingMap = null; error = e.message; render(); }
+  };
+  if ($("buymap")) $("buymap").onclick = async () => {
+    $("buymap").disabled = true; $("buymap").innerHTML = `<span class="spin"></span>Getting the map…`;
+    try {
+      // Without the server, the same sample map comes with the page.
+      const r = server
+        ? await (await fetch("./api/map", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: fromSrc(/^address\s+"([^"]*)"/m) || "", scale: 1250, paper: "A4" }) })).json()
+        : { ok: true, name: "sample-map.png", data: await fetch("./sample-map.png").then((x) => x.arrayBuffer()).then((b) => btoa(Array.from(new Uint8Array(b), (c) => String.fromCharCode(c)).join(""))), across: 371250, copyright: "Sample map of a made-up street. Not a licensed map." };
+      if (!r.ok) throw new Error(r.error);
+      const size = await sizeOf(r.data, r.name.endsWith(".png") ? "image/png" : "image/jpeg");
+      useMap(q, { name: r.name, data: r.data, ...size }, r.across, r.copyright);
+    } catch (e) { error = e.message || "We could not get the map."; render(); }
+  };
+  if ($("go")) $("go").onclick = () => {
+    if (q.statement === "location-map") {
+      if (!pendingMap) { error = "Choose the map file first, or get one here."; return render(); }
+      return useMap(q, pendingMap, Math.round((pendingMap.pageMm || PAPER[$("mappaper").value]) * Number($("mapscale").value)), $("mapcopy").value.trim());
+    }
+    if (q.statement === "location-site") return placeSite(q);
+    if (q.statement === "survey-source") {
+      if ($("text").hidden) { error = "Pick who measured the house."; return render(); }
+      if (picked === "other" && !$("text").value.trim()) { error = "Write the line to print on the sheets."; return render(); }
+      return submit(q, [picked, $("text").value.trim()]);
+    }
+    if (q.kind === "decision") return submit(q, [picked || "keep", $("reason").value]);
+    if (q.statement === "material" && q.kind === "missing") return submit(q, [picked, $("text").value || "to match the existing house"]);
+    if (q.statement === "issue" && q.kind === "missing") return submit(q, ["P1", today]);
+    if ($("num")) return submit(q, $("num").value ? (how === "about" ? [$("num").value, "about"] : [$("num").value]) : []);
+    const v = $("text") ? $("text").value : picked;
+    submit(q, v ? [v] : []);
+  };
+  if ($("ok")) $("ok").onclick = () => submit(q, []);
+  $("skip").onclick = () => { leave(q); if (!was) skipped.add(q.id); current = next(); render(); };
+  if ($("back")) $("back").onclick = back;
+  if ($("unknown")) $("unknown").onclick = () => submit(q, ["?"]);
+}
+
+function submit(q, values) {
+  const r = call({ cmd: "answer", src, id: q.id, values });
+  if (!r.ok) { error = r.errors.map((e) => (e.said || e.message) + (plainFix(e.fix) ? "\n" + plainFix(e.fix) : "")).join("\n"); return render(); }
+  src = r.src;
+  if (mode === "ask") { leave(q); skipped.clear(); current = null; }
+  refresh();
+}
+
+// ---------------------------------------------------------------- 4. the measuring list
+// What a list row is about, since "And at the rear?" needs its question before it.
+// In 0.2, the header of the thing holding line n, e.g. "side left {".
+// The enclosing 0.2 header that starts with `word` (`side left {`), however deep.
+function holder(n, word) {
+  const ls = src.split("\n");
+  const own = (ls[n - 1] || "").trim().split(/\s+/);
+  if (own[0] === word) return own;
+  for (let i = n - 2, depth = 0; i >= 0; i--) {
+    depth += (ls[i].match(/}/g) || []).length - (ls[i].match(/{/g) || []).length;
+    if (depth < 0) {
+      const h = ls[i].trim().split(/\s+/);
+      if (h[0] === word) return h;
+      depth = 0;
+    }
+  }
+  return [];
+}
+function context(q) {
+  const line = (src.split("\n")[q.line - 1] || "").trim().split(/\s+/);
+  // 0.2 writes the side and the storey on the line above: put them back where 0.1 has them.
+  if (/^dsl 0\.2/m.test(src) && q.line) {
+    if (q.statement === "boundary") line[1] = holder(q.line, "side")[1];
+    if (q.statement === "room") line[1] = line[0] === "room" ? `${holder(q.line, "storey")[1]}.${line[1]}` : holder(q.line, "room")[1] ? `${holder(q.line, "storey")[1]}.${holder(q.line, "room")[1]}` : line[1];
+  }
+  const what = { boundary: `${line[1] || ""} side boundary`, storey: `${q.field || line[1] || ""} floor`, room: (line[1] || "").replace(".", " floor: ").replace(/-/g, " "), footprint: "the main house", "main-roof": "the main roof", garage: "the garage" }[q.statement];
+  return what ?? words(q.statement);
+}
+// ---------------------------------------------------------------- before sending
+// The council and application, when the file already says (a second capture):
+// the server then gives the model the council's rules.
+const knownCouncil = () => ({ council: (src || "").match(/^council (\S+)/m)?.[1], application: (src || "").match(/^application (\S+)/m)?.[1] });
+// What would be sent: the option chosen, else the design being looked at, else the latest one.
+const latestStage = () => chosenId() || (stage !== "existing" && versions.some((v) => v.id === stage) ? stage : versions.filter((v) => v.kind !== "existing").map((v) => v.id).pop() || "proposal");
+const MARK = { ok: "✓", check: "•", problem: "✗", "n/a": "–" };
+// The catalogue, grouped: what stops it, what only the person can confirm,
+// what passed, and (folded) what does not apply to these works.
+function validationList(pre) {
+  const row = (i) => `<div class="row pf-${i.status === "n/a" ? "na" : i.status}"><span class="q">${MARK[i.status]} <b>${esc(i.requirement)}</b><br>${esc(i.text)}<br><span class="sub">${esc(i.source)}</span></span></div>`;
+  const group = (st, head) => { const xs = pre.items.filter((i) => i.status === st); return xs.length ? `<h4>${head} (${xs.length})</h4><div class="list">${xs.map(row).join("")}</div>` : ""; };
+  const na = pre.items.filter((i) => i.status === "n/a");
+  return group("problem", "Would be turned away") + group("check", "For you to confirm") + group("ok", "Passed")
+    + (na.length ? `<details><summary>Not needed for these works (${na.length})</summary><div class="list">${na.map(row).join("")}</div></details>` : "")
+    + `<p class="sub">${pre.items.length} requirements from ${esc(pre.sources.join(" and "))}.</p>`;
+}
+function wireAsk() {
+  for (const x of document.querySelectorAll("[data-askopen]")) x.ontoggle = () => { (asked[x.dataset.askopen] ||= {}).open = x.open; };
+  for (const x of document.querySelectorAll("[data-ask]")) x.onclick = async () => {
+    const id = x.dataset.ask, q = ($(`ask-${id}`)?.value || "").trim();
+    const option = ((optionsNow() || {}).options || []).find((o) => o.id === id);
+    if (!q || !option || asked[id]?.busy) return;
+    asked[id] = { open: true, q, busy: true }; render();
+    let r;
+    try { r = await askLLM("explain", { question: q, option, ...knownCouncil() }); }
+    catch { r = { ok: false, error: "Asking needs the server, which did not answer." }; }
+    asked[id] = { open: true, q, text: r.ok ? r.text : "", error: r.ok ? "" : (r.error || "We could not answer that.") };
+    render();
+  };
+}
+// The chosen design's route and flag, before the council's validation list.
+function judgedBlock(st) {
+  const o = ((optionsNow() || {}).options || []).find((x) => x.id === st);
+  if (!o || !o.route) return "";
+  const app = (src || "").match(/^application (\S+)/m)?.[1];
+  const mismatch = o.route.kind === "permitted-development" && app === "householder"
+    ? `<p class="sub">This design may not need a planning application at all. A lawful development certificate is the way to have the council confirm it.</p>` : "";
+  return `<h3>How the council will see it</h3>
+    ${flagBlock(o)}${mismatch}`;
+}
+function renderSubmit() {
+  const st = latestStage();
+  const pf = call({ cmd: "preflight", src, stage: st, date: today, files });
+  const fm = call({ cmd: "forms", src, stage: st, date: today });
+  const blocked = !qs.ready_to_submit;
+  const left = qs.questions.filter((q) => !settled(q)).length;
+  const pre = pf.ok ? pf.preflight : null;
+  const docs = fm.ok ? fm.documents : [];
+  $("view").innerHTML = `
+    <h2 class="q-title">Before you send it to the council</h2>
+    <div class="q-why">${blocked ? `Not ready yet: ${left} question(s) or measurement(s) still open. The checks below run anyway, so you can see what is left.` : "Every question is answered. Check the list below, then upload the drawings and documents."}</div>
+    <div class="actions hide-print" style="margin:0 0 6px">
+      ${pre ? (pre.items.some((i) => i.status === "problem")
+        ? `<button class="secondary" id="download">Download a draft (${pre.uploads.length} PDFs)</button>`
+        : `<button class="primary" id="download">Download the drawings (${pre.uploads.length} PDFs)</button>`) : ""}
+      <button class="secondary" id="print">Print this page</button>
+    </div>
+    ${pre && pre.items.some((i) => i.status === "problem") ? `<p class="sub hide-print">Some of the council's validation checks below fail (a drawing or document it needs before it will look at the application), so each sheet is stamped "Draft - not for submission" until they pass. The planning rules never stop you sending it.</p>` : ""}
+    <div class="err" id="dlerr"></div>
+    <p class="sub">These are the drawings of <b>${esc(vname(vby(st)) || words(st))}</b>${chosenId() === st ? ", the option you chose" : ""}. ${versions.filter((v) => v.kind !== "existing").length > 1 ? "To send a different one, choose it under Options." : ""}</p>
+    ${judgedBlock(st)}
+    <h3>The council's validation checks</h3>
+    ${pre ? `${validationList(pre)}
+      <p class="sub">Upload files: ${pre.uploads.map((u) => esc(u.name)).join(", ")}</p>`
+      : `<p class="err">${esc((pf.errors || []).map((d) => d.said || d.message).join("; ") || "The drawings cannot be made yet.")}</p>`}
+    ${docs.map((d) => `<h3>${esc(d.title)}</h3>${d.sections.map((sec) => `<p class="sub" style="margin:8px 0 2px"><b>${esc(sec.heading)}</b></p><ul>${sec.lines.filter((l) => l).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`).join("")}`).join("")}`;
+  $("print").onclick = () => window.print();
+  wireAsk();
+  if ($("download")) $("download").onclick = () => {
+    const r = call({ cmd: "files", src, stage: st, date: today, files });
+    if (!r.ok) { $("dlerr").textContent = (r.errors || []).map((e) => e.said || e.message).join("\n"); return; }
+    const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const blob = zip(r.files.map((f) => ({ name: f.name, data: bytes(f.pdf) })));
+    const project = (src.match(/^project "([^"]*)"/m) || [])[1] || "house";
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `${project.replace(/[^A-Za-z0-9 _-]/g, "-")} planning drawings${r.ready ? "" : " (draft)"}.zip` });
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  };
+}
+
+// A zip of files, stored (PDFs are compressed already): name and bytes each.
+function zip(entries) {
+  const crcTable = zip.t || (zip.t = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; }));
+  const crc = (d) => { let c = 0xffffffff; for (const b of d) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const enc = new TextEncoder(), parts = [], central = [];
+  let offset = 0;
+  const head = (size) => { const b = new DataView(new ArrayBuffer(size)); return b; };
+  for (const e of entries) {
+    const name = enc.encode(e.name), c = crc(e.data), n = e.data.length;
+    const h = head(30);
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint32(14, c, true); h.setUint32(18, n, true); h.setUint32(22, n, true); h.setUint16(26, name.length, true);
+    parts.push(h, name, e.data);
+    const ch = head(46);
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint32(16, c, true); ch.setUint32(20, n, true); ch.setUint32(24, n, true); ch.setUint16(28, name.length, true); ch.setUint32(42, offset, true);
+    central.push(ch, name);
+    offset += 30 + name.length + n;
+  }
+  const size = central.reduce((t, x) => t + x.byteLength, 0);
+  const end = head(22);
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true); end.setUint32(12, size, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end], { type: "application/zip" });
+}
+
+function renderMeasure() {
+  const list = qs.questions.filter(toMeasure).sort((a, b) => (a.policy === "must" ? 0 : 1) - (b.policy === "must" ? 0 : 1) || a.line - b.line);
+  $("view").innerHTML = `
+    <h2 class="q-title">Measuring list</h2>
+    <div class="q-why">Everything still to measure, in one list. Print it, take it round with a tape, and fill in what you can. Rough figures are fine for now; the plans need measured ones before they go to the council.</div>
+    <div class="actions hide-print" style="margin:0 0 6px"><button class="secondary" id="print">Print the list</button></div>
+    <div class="list measure">${list.map((q) => `
+      <div class="row" data-id="${esc(q.id)}">
+        <span class="q"><span class="sub">${esc(context(q))}</span><br>${esc(q.question)}${q.kind === "estimate" ? ` <span class="now">roughly ${esc(q.value)} mm</span>` : ""}${/measure it before you submit/.test(q.why) ? `<br><span class="sub">${esc(q.why)}</span>` : ""}</span>
+        <input inputmode="numeric" placeholder="mm" value="">
+        ${sureBox(false)}
+        <button class="secondary hide-print" data-save style="padding:6px 10px">Save</button>
+      </div>`).join("") || `<p class="sub">Nothing left to measure.</p>`}</div>
+    <div class="err">${esc(error)}</div>`;
+  error = "";
+  $("print").onclick = () => window.print();
+  for (const row of document.querySelectorAll(".measure .row[data-id]")) {
+    let how = "sure";
+    for (const b of row.querySelectorAll("[data-sure]")) b.onclick = () => { how = b.dataset.sure; row.querySelectorAll("[data-sure]").forEach((x) => x.classList.toggle("on", x === b)); };
+    const go = () => { const v = row.querySelector("input").value.trim(); if (v) submit(qs.questions.find((q) => q.id === row.dataset.id), how === "about" ? [v, "about"] : [v]); };
+    row.querySelector("[data-save]").onclick = go;
+    row.querySelector("input").onkeydown = (e) => { if (e.key === "Enter") go(); };
+  }
+}
+
+// ---------------------------------------------------------------- your answers
+function renderAnswers() {
+  const done = qs.questions.filter(settled);
+  $("view").innerHTML = `<h2 class="q-title">Your answers</h2><div class="q-why">Click one to change it.</div>
+    <div class="list">${done.map((q) => `<div class="row" data-id="${esc(q.id)}"><span class="k">${q.kind === "estimate" ? "roughly" : q.kind === "decided" ? "kept" : ""}</span><span>${esc(q.question)} <b>${esc(words(q.value ?? ""))}</b></span></div>`).join("") || `<p class="sub">Nothing yet.</p>`}</div>`;
+  for (const d of document.querySelectorAll("#view [data-id]")) d.onclick = () => {
+    if (current && mode === "ask") leave(current);
+    current = qs.questions.find((x) => x.id === d.dataset.id); mode = "ask"; render();
+  };
+}
+
+for (const b of document.querySelectorAll("[data-panel]")) b.onclick = () => { mode = b.dataset.panel; if (mode === "ask") current = current || next(); refresh(); };
+$("restart").onclick = () => { if (confirm("Start again? This clears your answers in this browser.")) { src = ""; said = ""; notes = null; photo = null; files = {}; mapSizes = {}; mode = "start"; history.length = 0; current = null; refresh(); } };
+// ---------------------------------------------------------------- versions and options
+// The file holds the versions: the house as it is, and options for it. An
+// option is either a design side by side on the house as it is, or a copy of
+// another design that holds only what it changes. The engine lists, starts,
+// drops, compares and chooses them; the language model only writes a change.
+let versions = [];
+const planStage = () => versions.find((v) => v.kind === "scheme")?.id || null;
+const vname = (v) => !v ? "" : v.kind === "existing" ? "Your house" : v.title || (v.id === "proposal" ? "Your plans" : words(v.id));
+const vby = (id) => versions.find((v) => v.id === id);
+const errText = (r) => ((r && r.errors) || []).map((e) => e.said || e.message).join("\n");
+// What the engine says about every option (floor space, likely route, points
+// raised), once per file. An older engine has no `options`: then the versions
+// list stands in and the page says less.
+let optMemo = { src: null, r: null };
+function optionsNow() {
+  if (optMemo.src !== src) {
+    let r = null;
+    try { r = src ? call({ cmd: "options", src }) : null; } catch { r = null; }
+    optMemo = { src, r: r && r.ok && Array.isArray(r.options) ? r : null };
+  }
+  return optMemo.r;
+}
+const chosenId = () => {
+  const id = (optionsNow()?.options.find((o) => o.chosen) || versions.find((v) => v.chosen))?.id;
+  return id && versions.some((v) => v.id === id) ? id : null;
+};
+function renderStages() {
+  const pick = chosenId();
+  $("stagelist").innerHTML = versions.filter((v) => v.kind === "existing" || planStage())
+    .map((v) => `<button data-stage="${esc(v.id)}" class="${v.id === stage ? "on" : ""}"${v.id === pick ? ` title="The option you chose"` : ""}>${esc(vname(v))}${v.id === pick ? " ✓" : ""}</button>`).join("");
+  for (const b of $("stagelist").querySelectorAll("button")) b.onclick = () => { stage = b.dataset.stage; sheetNo = 0; refresh(); };
+}
+// The likely route to the council, in plain words; never a verdict.
+const ROUTE = {
+  "permitted-development": ["Likely no planning application needed", "This looks like permitted development: some extensions can be built without applying for planning permission, as long as they stay within set limits."],
+  "prior-approval": ["Likely a short notice to the council first", "This looks like prior approval: you tell the council before you build, the neighbours can comment, and the council can object within a set time."],
+  householder: ["Likely a planning application", "This looks like a householder application: the usual planning application for changes to a home."],
+  unknown: ["Not sure yet which route", "Answer the open questions and we can say more."],
+};
+// Against the rules it will be judged by on its route; apart from the route.
+const FLAG = {
+  green: ["Meets the rules", "It meets every rule we check for its route."],
+  amber: ["Meets the rules only just", "It meets the rules we check, but only just, or something could not be checked yet."],
+  red: ["Breaks a rule", "Something in it goes against a rule it will be judged by. You can still apply: that is your right, and the council makes the decision."],
+};
+const count = (x) => (Array.isArray(x) ? x.length : Number(x) || 0);
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+const m2 = (x) => `${Math.abs(x).toFixed(1)} m²`;
+// One thing from a comparison, in plain words: "door in the family's front
+// wall", "the rear extension", "bedroom 4 (first floor)".
+const changeWords = (x) => {
+  const n = String(x.name || "").split(".");
+  if (["window", "door", "opening"].includes(x.what) && n.length >= 4) {
+    const [floor, room, wall, kind, own] = n;
+    return `${words(kind)}${own ? ` "${words(own)}"` : ""} in the ${words(room)}'s ${words(wall)} wall${floor === "first" ? " upstairs" : ""}`;
+  }
+  if (x.what === "part") return `the ${words(x.name || "")}`;
+  if (x.what === "room" && x.name) return `the ${roomName(x.name)}`;
+  return x.name ? `${words(x.what || "")}: ${roomName(x.name)}` : words(x.what || "");
+};
+const roomName = (r) => words(String(r).split(".").pop());
+let compared = null, changing = null, focusChange = false;
+// Questions asked about each design, and their answers (see askBox).
+const asked = {};
+function optionCard(v, o, pick) {
+  const id = v.id, here = id === stage, chosen = id === pick;
+  const from = v.base ? (v.base === "existing" ? "on your house as it is" : `built on ${vname(vby(v.base))}`) : "";
+  const facts = [];
+  if (o && o.area && typeof o.area.added_m2 === "number") {
+    const a = o.area.added_m2;
+    facts.push(Math.abs(a) < 0.05 ? "No change in floor space" : a > 0 ? `Adds ${m2(a)} of floor space` : `Takes away ${m2(a)} of floor space`);
+  }
+  if (o && o.footprint_added_m2 > 0.05) facts.push(`Covers ${m2(o.footprint_added_m2)} more ground`);
+  if (o && o.height_mm > 0) facts.push(`Tallest new part about ${(o.height_mm / 1000).toFixed(1)} m high`);
+  const added = (o && o.rooms && o.rooms.added) || [], removed = (o && o.rooms && o.rooms.removed) || [];
+  if (added.length) facts.push(`New: ${added.map(roomName).join(", ")}`);
+  if (removed.length) facts.push(`Taken out: ${removed.map(roomName).join(", ")}`);
+  const per = (o && o.area && Array.isArray(o.area.per_storey)) ? o.area.per_storey : [];
+  const errs = o ? count(o.errors) : 0, warns = o ? count(o.warnings) : 0, gaps = o ? count(o.gaps) : 0;
+  const top = (o && Array.isArray(o.top)) ? o.top.slice(0, 3) : [];
+  const guide = (o && Array.isArray(o.guidance)) ? o.guidance : [];
+  const canDrop = (v.kind === "revision" || /^option-/.test(id)) && !versions.some((x) => x.base === id);
+  return `<div class="opt${chosen ? " chosen" : ""}" role="group" aria-label="${esc(vname(v))}">
+    <div class="opt-head"><b>${esc(vname(v))}</b>${chosen ? `<span class="tag pick">Your choice</span>` : ""}${here ? `<span class="sub">· on the drawing now</span>` : ""}</div>
+    <div class="sub">${esc(from)}${from ? ", " : ""}${plural(v.says || 0, "change")}</div>
+    ${facts.length ? `<ul class="facts">${facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>` : ""}
+    ${per.length ? `<details><summary>Floor space by floor</summary><ul>${per.map(([st, before, after]) => `<li>${esc(words(st))} floor: ${(+before).toFixed(1)} m² now, ${(+after).toFixed(1)} m² after</li>`).join("")}</ul></details>` : ""}
+    ${flagBlock(o)}
+    ${o ? `<div class="points">${errs || warns ? `${errs ? plural(errs, "problem") : ""}${errs && warns ? " and " : ""}${warns ? plural(warns, "point") + " to look at" : ""}` : "No points raised by the council's rules"}${gaps ? ` · ${plural(gaps, "question")} still open` : ""}</div>
+      ${top.length ? `<ul class="facts">${top.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
+      ${guide.length ? `<details><summary>Also worth knowing</summary><p class="sub">Rules of thumb councils often use. They don't decide whether you need permission.</p><ul class="facts">${guide.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>` : ""}` : ""}
+    <div class="opt-acts">
+      ${here ? "" : `<button class="secondary" data-see="${esc(id)}">Look</button>`}
+      <button class="secondary" data-change="${esc(id)}" aria-expanded="${changing === id}">Change</button>
+      <button class="secondary" data-cmp="${esc(id)}">Compare</button>
+      ${optionsNow() && !chosen ? `<button class="secondary" data-choose="${esc(id)}">Choose this one</button>` : ""}
+      ${canDrop ? `<button class="secondary" data-drop="${esc(id)}">Drop</button>` : ""}
+    </div>
+    ${changing === id ? `<div class="opt-change">
+      ${ai() ? `<label class="sub" for="changetext">Say what you would change in ${esc(vname(v))}</label>
+      <textarea id="changetext" rows="3" style="width:100%" placeholder="e.g. make the rear extension a metre shorter"></textarea>
+      <div class="actions" style="margin-top:8px"><button id="changego"${busy ? " disabled" : ""}>${busy ? "Changing it…" : "Make the change"}</button></div>`
+      : `<p class="sub">To change this option in words, add an Anthropic API key.</p>${keyBox()}`}
+      <p class="sub">Or change it on the drawing: click a room, wall, window or door on a plan to move or resize it.</p></div>` : ""}
+  </div>`;
+}
+// The flag of an option and of each thing it alters. Judged by the rules for
+// its route: with no application, the conditions of permitted development; with
+// one, the council's policies and guidance too.
+// One line first: the route and the flag together, naming the parts that are
+// not green. The reasons fold underneath.
+function flagBlock(o) {
+  const f = o && o.flag;
+  if (!o || (!o.route && (!f || !FLAG[f.overall]))) return "";
+  const route = o.route ? (ROUTE[o.route.kind] || ROUTE.unknown) : null;
+  const why = (o.route && Array.isArray(o.route.why)) ? o.route.why : [];
+  const parts = f && Array.isArray(f.parts) ? f.parts : [];
+  const overall = f && FLAG[f.overall] ? f.overall : null;
+  const off = parts.filter((p) => p.flag !== "green").map((p) => p.name);
+  const list = (xs) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+  const flagWords = overall ? `${FLAG[overall][0]}${off.length && overall !== "green" ? `: ${list(off)}` : ""}.` : "";
+  const judged = o.route && ["permitted-development", "prior-approval"].includes(o.route.kind)
+    ? "the conditions that come with building without planning permission"
+    : "the council's planning policies and guidance, and the usual conditions";
+  const part = (p) => `<li><span class="dot ${esc(p.flag)}" aria-hidden="true"></span><div>${esc(p.name.charAt(0).toUpperCase() + p.name.slice(1))}: ${esc((FLAG[p.flag] || FLAG.amber)[0].toLowerCase())}${(p.why || []).length ? `<ul>${p.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}</div></li>`;
+  return `<div class="verdict">${overall ? `<span class="dot ${overall}" aria-hidden="true"></span>` : ""}<div>${route ? `<b>${esc(route[0])}.</b> ` : ""}${esc(flagWords)}</div></div>
+    <details class="whyfold"><summary>Why</summary>
+      ${route ? `<p>${esc(route[1])}</p>${why.length ? `<ul>${why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}` : ""}
+      ${overall ? `<p class="sub" style="margin:8px 0 0">${esc(FLAG[overall][1])} Judged against ${esc(judged)}.</p>${parts.length ? `<ul class="flags">${parts.map(part).join("")}</ul>` : ""}` : ""}
+      <p class="sub">Our best reading of the rules, not a decision; a professional can confirm it.</p>
+    </details>
+    ${askBox(o.id)}`;
+}
+// Questions about a design's route and flag, answered by the language model
+// from what the engine found and the council's knowledge; it explains, never decides.
+function askBox(id) {
+  const a = asked[id] || {};
+  const answer = a.busy ? `<p class="sub">Looking into it…</p>`
+    : a.error ? `<p class="err">${esc(a.error)}</p>`
+    : a.text ? `<div class="answer">${a.text.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("")}<p class="sub">Our best reading of the rules, not a decision; a professional can confirm it.</p></div>` : "";
+  return `<details class="ask"${a.open ? " open" : ""} data-askopen="${esc(id)}"><summary>Ask about this</summary>
+    ${ai() ? `<label class="sub" for="ask-${esc(id)}">Ask why it got its flag or route, or what would change it</label>
+      <textarea id="ask-${esc(id)}" rows="2" style="width:100%" placeholder="e.g. Why is the side extension red? What would make it green?">${esc(a.q || "")}</textarea>
+      <div class="actions" style="margin-top:6px"><button class="secondary" data-ask="${esc(id)}"${a.busy ? " disabled" : ""}>Ask</button></div>`
+      : `<p class="sub">To ask questions in words, add an Anthropic API key.</p>`}
+    ${answer}</details>`;
+}
+function renderIdeas() {
+  const here = vby(stage) || versions[0];
+  const ideas = versions.filter((v) => v.kind !== "existing");
+  const oo = optionsNow(), pick = chosenId();
+  const byId = new Map(((oo && oo.options) || []).map((o) => [o.id, o]));
+  if (changing && !vby(changing)) changing = null;
+  const base = pick || (here.kind === "existing" ? latestStage() : here.id);
+  const opts = (sel) => versions.map((v) => `<option value="${esc(v.id)}"${v.id === sel ? " selected" : ""}>${esc(vname(v))}</option>`).join("");
+  const others = ideas.filter((v) => v.id !== here.id);
+  const a = compared?.a || (here.kind === "existing" ? "existing" : pick && pick !== here.id ? pick : here.base || "existing"), b = compared?.b || (here.kind === "existing" ? others[0]?.id || "existing" : here.id);
+  const against = compared?.against || "house";
+  $("view").innerHTML = `
+    <h2 class="q-title">Your options</h2>
+    <div class="q-why">Try more than one design for your house, compare them, and choose the one to send to the council. Look at any of them in the drawings or in 3D. Where we say "likely", it is our best reading of the council's rules.</div>
+    <div class="opts">${ideas.map((v) => optionCard(v, byId.get(v.id), pick)).join("")}</div>
+    ${oo && !pick && ideas.length > 1 ? `<p class="sub">You have not chosen one yet. Until you do, "Before you send it" shows the one on the drawing.</p>` : ""}
+    <div class="err">${esc(error)}</div>
+    <h4>Start a new option</h4>
+    <div class="actions" style="margin-top:8px"><select id="ideabase" aria-label="Start it from"><option value="existing"${base === "existing" ? " selected" : ""}>On your house as it is</option>${ideas.map((v) => `<option value="${esc(v.id)}"${v.id === base ? " selected" : ""}>On ${esc(vname(v))}</option>`).join("")}</select>
+      <input id="ideaname" aria-label="Name of the new option" placeholder="Name it, e.g. Shorter extension" style="flex:1;min-width:12em"><button id="ideago">Start it</button></div>
+    <p class="sub">On your house as it is: a fresh design, side by side with the others. On a design: a copy of it that holds only what you change.</p>
+    <h4 id="cmphead">Compare two options</h4>
+    <div class="actions" style="margin-top:8px"><select id="cmpa" aria-label="First option">${opts(a)}</select><span class="sub">with</span><select id="cmpb" aria-label="Second option">${opts(b)}</select></div>
+    <div class="actions" style="margin-top:8px"><span class="seg" role="group" aria-label="Show the changes"><button data-against="house" aria-pressed="${against === "house"}" class="${against === "house" ? "on" : ""}">Each against your house</button><button data-against="pair" aria-pressed="${against === "pair"}" class="${against === "pair" ? "on" : ""}">Second against first</button></span>
+      <button class="secondary" id="cmpgo">Compare</button></div>
+    <div id="cmpout"></div>`;
+  error = "";
+  const startCompare = (x) => { compared = x; showCompare(); };
+  for (const x of document.querySelectorAll("[data-see]")) x.onclick = () => { stage = x.dataset.see; sheetNo = 0; refresh(); };
+  for (const x of document.querySelectorAll("[data-change]")) x.onclick = () => {
+    const id = x.dataset.change;
+    if (changing === id) { changing = null; return render(); }
+    changing = id; focusChange = true;
+    if (stage !== id) { stage = id; sheetNo = 0; refresh(); } else render();
+  };
+  for (const x of document.querySelectorAll("[data-cmp]")) x.onclick = () => {
+    const id = x.dataset.cmp, other = pick && pick !== id ? pick : vby(id)?.base || "existing";
+    startCompare({ a: other, b: id, against: compared?.against || "house" });
+    $("cmphead").scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  for (const x of document.querySelectorAll("[data-choose]")) x.onclick = () => {
+    let r = null;
+    try { r = call({ cmd: "choose", src, stage: x.dataset.choose }); } catch { r = null; }
+    if (!r || !r.ok || typeof r.src !== "string") { error = errText(r) || "We could not choose that option."; return render(); }
+    src = r.src; refresh();
+  };
+  for (const x of document.querySelectorAll("[data-drop]")) x.onclick = () => {
+    if (!confirm(`Drop "${vname(vby(x.dataset.drop))}"? Its changes go with it.`)) return;
+    const r = call({ cmd: "drop-version", src, stage: x.dataset.drop });
+    if (!r.ok) { error = errText(r); return render(); }
+    if (stage === x.dataset.drop) stage = vby(x.dataset.drop)?.base || "existing";
+    if (compared && (compared.a === x.dataset.drop || compared.b === x.dataset.drop)) compared = null;
+    src = r.src; refresh();
+  };
+  $("ideago").onclick = () => {
+    const r = call({ cmd: "new-version", src, stage: $("ideabase").value, title: $("ideaname").value.trim() || "New option" });
+    if (!r.ok) { error = errText(r); return render(); }
+    src = r.src; stage = r.id; changing = r.id; focusChange = true; refresh();
+  };
+  wireAsk();
+  if ($("changego")) $("changego").onclick = async () => {
+    const request = $("changetext").value.trim(), id = changing, was = vby(id);
+    if (!request || busy || !id) return;
+    busy = true; render();
+    try {
+      const r = await askLLM("change", { src, stage: id, request });
+      if (!r.ok) error = r.error || "We could not make that change.";
+      else {
+        src = r.src;
+        notes = { not_captured: r.not_captured || [], clarify: r.clarify || [] };
+        compared = { a: was?.base || "existing", b: id, against: "pair" };
+      }
+    } catch { error = "Changing an option needs the server, which did not answer. You can still change it on the drawing."; }
+    busy = false; refresh();
+  };
+  wireKey();
+  for (const x of document.querySelectorAll("[data-against]")) x.onclick = () => {
+    for (const y of document.querySelectorAll("[data-against]")) { y.classList.toggle("on", y === x); y.setAttribute("aria-pressed", String(y === x)); }
+    if (compared) startCompare({ a: $("cmpa").value, b: $("cmpb").value, against: x.dataset.against });
+  };
+  $("cmpgo").onclick = () => startCompare({ a: $("cmpa").value, b: $("cmpb").value, against: document.querySelector("[data-against].on")?.dataset.against || "house" });
+  if (compared) showCompare();
+  if (focusChange && $("changetext")) { focusChange = false; $("changetext").focus(); }
+}
+// The comparison drawings: plans of an option with what is new or changed
+// highlighted and what is taken away dashed, floor by floor. For the homeowner
+// only; they never go to the council. An older engine has no `draw-diff`: then
+// only the words show.
+let diffMemo = new Map();
+function drawDiff(a, b) {
+  const key = `${a}\u0000${b}`;
+  if (diffMemo.src !== src) { diffMemo = new Map(); diffMemo.src = src; }
+  if (!diffMemo.has(key)) {
+    let r = null;
+    try { r = call({ cmd: "draw-diff", src, a, b }); } catch { r = null; }
+    diffMemo.set(key, r && r.ok && Array.isArray(r.sheets) ? { sheets: r.sheets, changes: Array.isArray(r.changes) ? r.changes : [] }
+      : { failed: /unknown cmd/i.test(errText(r)) ? "" : errText(r) });
+  }
+  return diffMemo.get(key);
+}
+const CHANGE = { added: "New", removed: "Taken away", changed: "Changed" };
+// Small, a comparison shows just its plan; enlarged, the whole sheet with its key.
+function cropped(s) {
+  if (!Array.isArray(s.crop) || s.crop.length !== 4) return s.svg;
+  return s.svg.replace(/<svg([^>]*?) width="[^"]*" height="[^"]*" viewBox="([^"]*)"/, (m, pre, full) => `<svg${pre} viewBox="${s.crop.join(" ")}" data-full="${full}"`);
+}
+function diffBlock(a, b, against) {
+  const cols = against === "pair" || a === "existing" || a === b
+    ? [{ d: drawDiff(a, b), name: vname(vby(b)), vs: vname(vby(a)) }]
+    : [a, b].map((id) => ({ d: drawDiff("existing", id), name: vname(vby(id)), vs: vname(vby("existing")) }));
+  if (cols.every((c) => !c.d.sheets)) {
+    const why = cols.map((c) => c.d.failed).filter(Boolean)[0];
+    if (!why) return "";
+    // A draft (sizes still to measure, rooms that do not fit yet) cannot be
+    // compared: say what to do rather than list every problem.
+    const n = why.split(/(?<=\d mm)\s+(?=In )/).length;
+    return n > 1 || why.length > 160
+      ? `<p class="err">These drawings cannot be compared yet: ${n > 1 ? `${n} things` : "something"} in the designs still need putting right (see the problems on the drawing). Once they draw, the comparison will too.</p>`
+      : `<p class="err">We could not draw this comparison: ${esc(why)}</p>`;
+  }
+  const storeys = [];
+  for (const c of cols) for (const s of c.d.sheets || []) if (!storeys.includes(s.storey)) storeys.push(s.storey);
+  const head = (c) => {
+    const ch = (c.d.changes || []);
+    const list = ch.length ? `<details><summary>${plural(ch.length, "change")}</summary><ul>${ch.map((x) => `<li>${esc(CHANGE[x.kind] || words(x.kind || ""))}: ${esc(changeWords(x))}</li>`).join("")}</ul></details>` : "";
+    return `<div class="col"><b>${esc(c.name)}</b>, against ${esc(c.vs.charAt(0).toLowerCase() + c.vs.slice(1))}${c.d.sheets ? list : `<br>${esc(c.d.failed || "No drawing.")}`}</div>`;
+  };
+  return `<div class="diffs${cols.length === 1 ? " one" : ""}">${cols.map(head).join("")}
+    ${storeys.map((st) => `<h5>${esc(words(st))} floor</h5>${cols.map((c) => {
+      const s = (c.d.sheets || []).find((x) => x.storey === st);
+      return `<figure class="dpic"><figcaption>${esc(c.name)}</figcaption>${s ? `<button class="diffpic" aria-label="Enlarge ${esc(c.name)}, ${esc(words(st))} floor">${cropped(s)}</button>` : `<p class="sub">Not on this floor.</p>`}</figure>`;
+    }).join("")}`).join("")}</div>
+    <p class="sub">Highlighted: new or changed. Dashed: taken away. Click a plan to see it bigger. These drawings are only for you to compare; they are not sent to the council.</p>`;
+}
+function showCompare() {
+  const { a, b } = compared, against = compared.against || "house";
+  const r = call({ cmd: "compare", src, a, b });
+  const pics = diffBlock(a, b, against);
+  if (!r.ok) { $("cmpout").innerHTML = pics + `<div class="err">${esc(errText(r).replace(/\n/g, "; "))}</div>`; }
+  else {
+    const c = r.compare, na = vname(vby(c.a)), nb = vname(vby(c.b));
+    $("cmpout").innerHTML = pics + `
+    <ul class="cmp">${c.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+    <table class="cmp"><tr><th>Floor space</th><th>${esc(na)}</th><th>${esc(nb)}</th></tr>
+      ${c.areas.map((x) => `<tr><td>${esc(words(x.storey))} floor</td><td>${x.a.toFixed(1)} m²</td><td>${x.b.toFixed(1)} m²</td></tr>`).join("")}</table>
+    ${c.only_b.length ? `<h4>New points with the council's rules</h4><ul class="cmp">${c.only_b.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
+    ${c.only_a.length ? `<h4>Points it clears</h4><ul class="cmp">${c.only_a.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
+    <div class="actions"><button class="secondary" data-see2="${esc(c.a)}">Look at ${esc(na)}</button><button class="secondary" data-see2="${esc(c.b)}">Look at ${esc(nb)}</button></div>`;
+  }
+  for (const x of $("cmpout").querySelectorAll("[data-see2]")) x.onclick = () => { stage = x.dataset.see2; sheetNo = 0; refresh(); };
+  for (const x of $("cmpout").querySelectorAll(".diffpic")) x.onclick = () => enlarge(x.querySelector("svg"));
+}
+
+// ---------------------------------------------------------------- 3D view
+// The engine builds the scene from the file; view3d.js only draws it.
+let as3d = false, viewer = null;
+window.__view3d = () => viewer;
+async function show3d() {
+  const r = call({ cmd: "scene", src, stage });
+  if (!r.ok) { $("hint3d").textContent = "We can show this in 3D once we know a little more: " + (r.errors || []).map((e) => e.said || e.message).join("; "); return; }
+  if (!viewer) {
+    let mount3d;
+    try { ({ mount3d } = await import("./view3d.js")); }
+    catch (e) { console.error(e); $("hint3d").textContent = "The 3D view could not load (check your connection and reload the page). The drawings still work."; return; }
+    try { viewer = viewer || mount3d($("canvas3d")); }
+    catch (e) { console.error(e); $("hint3d").textContent = "This browser cannot show 3D (WebGL is off or missing). The drawings still work."; return; }
+  }
+  const sc = r.scene;
+  viewer.show(sc);
+  $("floors3d").hidden = viewer.mode === "outside";
+  $("floors3d").innerHTML = sc.storeys.map((s) => `<button data-floor="${esc(s.name)}" class="${s.name === viewer.storey ? "on" : ""}">${esc(words(s.name))}</button>`).join("");
+  for (const b of $("floors3d").querySelectorAll("button")) b.onclick = () => { viewer.set(null, b.dataset.floor); show3d(); };
+  $("hint3d").textContent = (TOUCH
+    ? { outside: "Drag to turn, pinch to zoom.", cutaway: "The roof and the floors above are lifted off. Drag to turn.", walk: "Drag to look round; hold ▲ or ▼ to walk." }
+    : { outside: "Drag to turn, scroll to zoom.", cutaway: "The roof and the floors above are lifted off. Drag to turn.", walk: "Drag to look round; arrow keys or W A S D to walk." })[viewer.mode];
+  $("view3d").classList.toggle("walk", viewer.mode === "walk");
+}
+function setView(threeD) {
+  as3d = threeD;
+  $("as-3d").classList.toggle("on", as3d); $("as-drawings").classList.toggle("on", !as3d);
+  $("sheet").hidden = as3d; $("view3d").hidden = !as3d; $("pager").hidden = as3d;
+  if (as3d) show3d();
+}
+$("as-3d").onclick = () => setView(true);
+// On a touch screen, the walk buttons stand in for the arrow keys.
+for (const b of document.querySelectorAll(".walkpad [data-key]")) {
+  const k = b.dataset.key;
+  b.onpointerdown = (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); viewer?.press(k, true); };
+  b.onpointerup = b.onpointercancel = () => viewer?.press(k, false);
+}
+// The sheet full screen: one finger (or the mouse) moves it, two pinch, the
+// wheel zooms; the drawing is vector, so it stays sharp at any size.
+$("enlarge").onclick = () => enlarge($("sheet").firstElementChild);
+function enlarge(from) {
+  if (!from || from.classList.contains("empty")) return;
+  enlarge.back = document.activeElement;
+  const fit = $("big").querySelector(".fit");
+  const copy = from.tagName === "CANVAS" ? Object.assign(new Image(), { src: from.toDataURL() }) : from.cloneNode(true);
+  if (copy.dataset && copy.dataset.full) copy.setAttribute("viewBox", copy.dataset.full);
+  fit.replaceChildren(copy);
+  $("big").querySelector(".tip").textContent = TOUCH ? "Pinch to zoom, drag to move." : "Scroll to zoom, drag to move.";
+  // Fit the A3 sheet to the screen, centred.
+  const W = innerWidth, H = innerHeight, k0 = Math.min(W / 420, H / 297);
+  fit.style.width = 420 * k0 + "px"; fit.style.height = 297 * k0 + "px";
+  let k = 1, x = (W - 420 * k0) / 2, y = (H - 297 * k0) / 2;
+  const put = () => { fit.style.transform = `translate(${x}px, ${y}px) scale(${k})`; };
+  const zoom = (f, cx, cy) => { const n = Math.max(1, Math.min(12, k * f)); x = cx - (cx - x) * n / k; y = cy - (cy - y) * n / k; k = n; put(); };
+  const pts = new Map();
+  let gap = 0;
+  const big = $("big");
+  big.onpointerdown = (e) => { if (e.target.closest(".close")) return; big.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { const [a, b] = [...pts.values()]; gap = Math.hypot(a[0] - b[0], a[1] - b[1]); } };
+  big.onpointermove = (e) => {
+    const was = pts.get(e.pointerId); if (!was) return;
+    const now = [e.clientX, e.clientY]; pts.set(e.pointerId, now);
+    if (pts.size === 1) { x += now[0] - was[0]; y += now[1] - was[1]; put(); }
+    else if (pts.size === 2) { const [a, b] = [...pts.values()]; const g = Math.hypot(a[0] - b[0], a[1] - b[1]); if (gap) zoom(g / gap, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); gap = g; }
+  };
+  big.onpointerup = big.onpointercancel = (e) => { pts.delete(e.pointerId); gap = 0; };
+  big.onwheel = (e) => { e.preventDefault(); zoom(Math.exp(-e.deltaY * 0.002), e.clientX, e.clientY); };
+  put(); big.hidden = false;
+  $("bigclose").focus();
+}
+$("bigclose").onclick = () => { $("big").hidden = true; $("big").querySelector(".fit").replaceChildren(); enlarge.back?.focus?.(); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("big").hidden) $("bigclose").click(); });
+$("as-drawings").onclick = () => setView(false);
+for (const b of document.querySelectorAll("[data-look]")) b.onclick = () => {
+  document.querySelectorAll("[data-look]").forEach((x) => x.classList.toggle("on", x === b));
+  if (viewer) { viewer.set(b.dataset.look); show3d(); }
+};
+
+$("prev").onclick = () => { sheetNo = Math.max(0, sheetNo - 1); refresh(); };
+$("next").onclick = () => { sheetNo = Math.min(sheets.length - 1, sheetNo + 1); refresh(); };
+$("src").onchange = () => { src = $("src").value; refresh(); };
+refresh();
+</script>
+</body>
+</html>

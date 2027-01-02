@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Measure your house</title>
+<style>
+  @font-face { font-family:"Schibsted Grotesk"; src:url("./fonts/schibsted-grotesk.woff2") format("woff2"); font-weight:400 900; font-display:swap; }
+  :root { --mat:#2e4a3f; --mat-line:#3d5c4f; --mat-dim:#b4c7bd; --paper:#fcfcfa; --ink:#23272b; --muted:#5d6469;
+    --line:#dcdfdc; --soft:#f1f2ef; --tape:#f4c430; --tape-deep:#d9a90f; --red:#c8372d; --ok:#2f7a4c; --r:6px; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  html { background:var(--mat); }
+  html.camera { background:transparent; }
+  body { margin:0; font:400 16px/1.5 "Schibsted Grotesk", system-ui, sans-serif; color:var(--ink); }
+  button, input { font:inherit; color:inherit; }
+  :focus-visible { outline:3px solid var(--tape); outline-offset:2px; }
+  #home { max-width:560px; margin:0 auto; padding:20px 16px 48px; }
+  h1 { color:#fff; font-size:24px; line-height:1.2; margin:0 0 6px; font-weight:800; letter-spacing:-.02em; }
+  .lead { color:var(--mat-dim); margin:0 0 16px; }
+  section { background:var(--paper); border-radius:var(--r); padding:16px; margin:0 0 12px; }
+  h2 { font-size:17px; margin:0 0 8px; font-weight:800; }
+  p { margin:0 0 10px; } p:last-child { margin-bottom:0; }
+  .small { font-size:14px; color:var(--muted); }
+  .go { display:block; width:100%; min-height:56px; border:0; border-radius:var(--r); background:var(--tape); font-weight:800; font-size:18px; cursor:pointer; }
+  .go:disabled { background:var(--line); color:var(--muted); cursor:default; }
+  .quiet { min-height:44px; padding:8px 14px; border:1px solid var(--line); border-radius:var(--r); background:var(--soft); font-weight:600; cursor:pointer; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .warn { border-left:4px solid var(--red); padding-left:10px; }
+  .note { border-left:4px solid var(--tape-deep); padding-left:10px; }
+  #plan svg { display:block; width:100%; height:auto; max-height:70vh; background:#fff; border:1px solid var(--line); border-radius:4px; }
+  .tape { padding:12px 0; border-top:1px solid var(--line); }
+  .tape:first-of-type { border-top:0; padding-top:0; }
+  .tape .q { font-weight:600; }
+  .tape form { display:flex; gap:8px; margin-top:6px; align-items:center; flex-wrap:wrap; }
+  .tape input[type=text] { flex:1 1 120px; min-width:0; min-height:48px; padding:0 12px; border:1.5px solid var(--ink); border-radius:var(--r); font-size:18px; font-variant-numeric:tabular-nums; background:#fff; }
+  label.tick { display:flex; gap:8px; align-items:center; font-size:14px; min-height:44px; }
+  label.tick input { width:22px; height:22px; accent-color:var(--ink); }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:15px; }
+  th { text-align:left; font-size:13px; color:var(--muted); font-weight:600; }
+  th, td { padding:6px 4px; border-bottom:1px solid var(--line); }
+  td:nth-child(n+2), th:nth-child(n+2) { text-align:right; }
+  #score td { white-space:nowrap; }
+  .tag { font-size:12px; font-weight:700; padding:1px 7px; border-radius:99px; background:var(--soft); }
+  .tag.taped { background:#d8ebdf; color:#1d5a36; }
+  h3 { font-size:15px; margin:14px 0 4px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .link { border:0; background:none; text-decoration:underline; padding:10px 0; cursor:pointer; font-size:14px; }
+
+  /* Over the camera. Everything is thumb-sized and at the bottom. */
+  #ar { position:fixed; inset:0; display:flex; flex-direction:column; justify-content:space-between; color:#fff; pointer-events:none; }
+  #ar > * { pointer-events:auto; }
+  #say { margin:calc(12px + env(safe-area-inset-top)) 12px 0; padding:12px 14px; border-radius:var(--r); background:rgba(26,34,30,.88); }
+  #say b { display:block; font-size:18px; line-height:1.3; }
+  #say span { font-size:14px; color:#d7e2dc; }
+  #say { display:flex; gap:12px; align-items:center; justify-content:space-between; }
+  #map { flex:0 0 96px; width:96px; overflow:visible; }
+  #map path { fill:none; stroke:#b4c7bd; stroke-width:1.5; } #map .floor { fill:rgba(244,196,48,.25); stroke:var(--tape); }
+  #map circle { fill:#26302b; stroke:#fff; stroke-width:1.5; } #map .done { fill:#fff; } #map .now { fill:var(--tape); stroke:var(--tape); r:8px; }
+  #ar.bad #say { background:rgba(150,34,26,.94); }
+  #pad { padding:12px 12px calc(14px + env(safe-area-inset-bottom)); background:linear-gradient(transparent, rgba(16,22,19,.85) 28%); }
+  #live { text-align:center; font-size:30px; font-weight:800; font-variant-numeric:tabular-nums; min-height:44px; text-shadow:0 1px 6px #000; }
+  #chips { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; justify-content:center; }
+  #chips button { min-height:48px; padding:8px 14px; border-radius:var(--r); border:1px solid rgba(255,255,255,.35); background:rgba(26,34,30,.9); color:#fff; font-weight:600; }
+  #mark { color:var(--ink); min-height:68px; font-size:20px; }
+  #mark:disabled { background:#77827c; color:#e6ebe8; }
+</style>
+</head>
+<body>
+<div id="home">
+  <h1>Measure your house</h1>
+  <p class="lead">Walk round with your phone and mark each wall of each room, wherever you can see a bit of it. Then tape a few lengths, and the rest are worked out from them.</p>
+  <section id="start">
+    <p id="support">Checking whether this phone can measure…</p>
+    <button class="go" id="open" disabled>Start measuring</button>
+    <p class="small" style="margin-top:10px">No pictures or video are kept or sent. The page keeps your marks and a log of what you did on this phone, and only you can share them.</p>
+    <div class="row"><button class="quiet" id="example">See an example</button><button class="quiet" id="clear" hidden>Start again</button></div>
+    <p class="small" id="version" style="margin-top:10px">Version: 41b32c64</p>
+  </section>
+  <section id="record" hidden><h2>Something not right?</h2>
+    <p class="small">Share the record of what happened: each step, what you tapped, where the phone was pointing and when it lost its place. It includes your room sizes, and no pictures.</p>
+    <div class="row"><button class="quiet" id="share">Share the record</button></div></section>
+  <div id="notes"></div>
+  <section id="next" hidden><h2>Tape these next</h2><div id="tapes"></div></section>
+  <section id="plan" hidden><h2>Plan so far</h2><div id="drawing"></div></section>
+  <section id="sizes" hidden><h2>Sizes</h2><div id="rooms"></div></section>
+  <section id="trial" hidden><h2>How close is it?</h2><div id="score"></div></section>
+  <section id="save" hidden><h2>Keep it</h2>
+    <p class="small">The house file opens in the planner. The measurements file holds every mark, for checking accuracy.</p>
+    <div class="row"><button class="quiet" id="getsrc">House file</button><button class="quiet" id="getjson">Measurements file</button></div>
+  </section>
+</div>
+<div id="ar" hidden>
+  <div id="say" role="status"><div><b></b><span></span></div>
+    <svg id="map" viewBox="0 0 96 72" aria-hidden="true" hidden><path d="M28 6H68V38H28ZM28 6 6 0M68 6 90 0M28 38 6 64M68 38 90 64"/><path class="floor" d="M28 38H68L90 64H6Z"/><circle cx="6" cy="64" r="5"/><circle cx="28" cy="38" r="5"/><circle cx="68" cy="38" r="5"/><circle cx="90" cy="64" r="5"/></svg></div>
+  <div id="pad"><div id="live"></div><div id="chips"></div><button class="go" id="mark">Mark</button></div>
+</div>
+<script type="importmap">{ "imports": { "three": "./vendor/three/three.module.min.js?v=41b32c64" } }</script>
+<script type="module" src="./measure.js?v=41b32c64"></script>
+</body>
+</html>
